@@ -178,7 +178,7 @@ fun ProHudDock(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     ProParameter.entries.forEach { param ->
                         val isSelected = param == selectedParam
@@ -188,7 +188,7 @@ fun ProHudDock(
                             ProParameter.FOCUS -> if (manualSettings.isManualFocus) "${(manualSettings.focusDistanceNormalized * 100).toInt()}%" else "AF"
                             ProParameter.WB -> if (manualSettings.isManualWb) "${manualSettings.whiteBalanceKelvin}K" else "AWB"
                             ProParameter.PEAKING -> if (manualSettings.focusPeakingEnabled) "ON" else "OFF"
-                            ProParameter.LUT -> luts.firstOrNull { it.id == activeLutId }?.name?.take(6) ?: "NONE"
+                            ProParameter.LUT -> luts.firstOrNull { it.id == activeLutId }?.name?.take(5) ?: "NONE"
                         }
                         val isManualActive = when (param) {
                             ProParameter.SHUTTER -> manualSettings.isManualShutter
@@ -214,7 +214,7 @@ fun ProHudDock(
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable { onSelectParam(param) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 7.dp, vertical = 6.dp)
                                 .testTag("pro_param_${param.shortLabel.lowercase()}"),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {

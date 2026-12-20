@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -508,11 +510,15 @@ fun CameraScreen(
                             text = if (!uiState.captureMode.isVideo) {
                                 if (settings.rawDngEnabled) "DNG ON" else "DNG OFF"
                             } else {
-                                activeProject?.name?.take(14) ?: "Reel Project"
+                                activeProject?.name ?: "Reel Project"
                             },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (!uiState.captureMode.isVideo && settings.rawDngEnabled) OpticalCyan else ChalkWhite,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            modifier = Modifier
+                                .widthIn(max = 124.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                         )
                     }
 
@@ -538,10 +544,14 @@ fun CameraScreen(
                             .clickable(onClick = onOpenColorLab)
                     ) {
                         Text(
-                            text = "LUT: ${activeLut.name.take(12)}",
+                            text = "LUT: ${activeLut.name}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
                             color = CinemaAmber,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            modifier = Modifier
+                                .widthIn(max = 132.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                         )
                     }
                 }

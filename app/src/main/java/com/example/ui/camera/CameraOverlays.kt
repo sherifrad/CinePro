@@ -271,7 +271,10 @@ fun ReelPresetsAndHdrSheet(
                         onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = OpticalBlack,
-                            checkedTrackColor = CinemaAmber
+                            checkedTrackColor = CinemaAmber,
+                            uncheckedThumbColor = CoolTitanium,
+                            uncheckedTrackColor = OpticalBlack,
+                            uncheckedBorderColor = HairlineOptical
                         )
                     )
                 }
