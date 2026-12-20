@@ -1,0 +1,547 @@
+CinePro — برومبت الإصلاحات (13 إصلاح)
+=====================================
+
+انسخ كل اللي تحت ده وحُطّه في AI Studio (أو أي مساعد كود) وهو شغّال على ريبو CinePro.
+البرومبت مبني على فحص سطر بسطر للكود الأصلي، والكود اللي جوّاه هو النسخة النهائية المطلوبة،
+مش اقتراحات.
+
+
+--------------------------------------------------
+التعليمات اللي تتوجه للمساعد (سيبها زي ما هي)
+--------------------------------------------------
+
+اعمل على ريبو CinePro (Kotlin / Jetpack Compose / CameraX / Camera2Interop / Room / WorkManager / Retrofit).
+
+طبّق الـ13 إصلاح اللي تحت بالترتيب. لكل إصلاح:
+- عدّل الملف المذكور بالظبط في المكان المذكور، وحدّد مكانه من سطور السياق (context) اللي فوقه وتحت.
+- ما تغيّرش أي حاجة تانية في الملف، ولا تعمل reformat للملف كله، ولا ترفّع نسخ المكتبات،
+  ولا تغيّر أسماء كلاسات أو دالات مستخدمة بره.
+- لو ملف أو دالة مش موجودة في النسخة اللي عندك، ما تخترعش حل بديل: كمّل باقي الإصلاحات،
+  وفي الآخر اكتب اسم الملف/الدالة اللي مش لقيته.
+- بعد ما تخلص، اطبع جدول: رقم الإصلاح / الملف / "Applied" أو "Not applied + السبب".
+
+ممنوع:
+- ما تعملش build ولا تلمس gradle wrapper.
+- ما تحذفش أي ميزة معلنة في الوصف.
+- ما تضفش مكتبات جديدة.
+- ما تغيّرش الـ package names.
+
+
+==================================================
+الإصلاح 1 — الـ keystore الناقص بيكسر الـ build لأي كلون جديد
+الملف: app/build.gradle.kts
+==================================================
+
+المشكلة: my-upload-key.jks و debug.keystore في .gitignore، فأي كلون جديد مش عنده
+storeFile، و validateSigningRelease بيفشل قبل ما سطر واحد يتكومبايل.
+
+المطلوب: اربط مفتاح الـ release بس لو الملف موجود فعلاً على الديسك.
+
+السياق — قبل التعديل:
+  signingConfigs {
+    create("release") {
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      storeFile = file(keystorePath)
+      storePassword = System.getenv("STORE_PASSWORD")
+      keyAlias = "upload"
+      keyPassword = System.getenv("KEY_PASSWORD")
+    }
+
+الكود النهائي:
+  signingConfigs {
+    create("release") {
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystoreFile = file(keystorePath)
+      // my-upload-key.jks is git-ignored, so a fresh clone had no storeFile at all and
+      // validateSigningRelease failed the whole build before a single line compiled.
+      // Wire the release key only when it is actually on disk (see scripts/setup-keystores.sh).
+      if (keystoreFile.exists()) {
+        storeFile = keystoreFile
+        storePassword = System.getenv("STORE_PASSWORD")
+        keyAlias = "upload"
+        keyPassword = System.getenv("KEY_PASSWORD")
+      }
+    }
+    create("debugConfig") {
+      storeFile = file("${rootDir}/debug.keystore")
+
+
+==================================================
+الإصلاح 2 — الكتابة على التخزين في API 24-28
+الملف: app/src/main/AndroidManifest.xml
+==================================================
+
+المشكلة: من غير WRITE_EXTERNAL_STORAGE، الـ MediaStore insert بيرمي
+RecoverableSecurityException على API 24-28، فالصور ما بتظهرش في الجاليري.
+
+المطلوب: ضيف الصلاحية دي جوّه <manifest>، قبل صلاحية CAMERA:
+
+  <!-- API 24-28 still need the legacy write permission to insert into MediaStore -->
+  <uses-permission
+      android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+      android:maxSdkVersion="28" />
+
+ما تلمسش باقي الصلاحيات ولا تزوّد READ_EXTERNAL_STORAGE.
+
+
+==================================================
+الإصلاح 3 — الحذف كان بيمسح الصف بس ويسيب الملفات
+الملفات: app/src/main/java/com/example/data/local/StudioDao.kt
+         app/src/main/java/com/example/data/repository/StudioRepository.kt
+==================================================
+
+3-أ) StudioDao.kt — ضيف الاستعلام ده جوّه واجهة MediaTakeDao، بعد observeLatest():
+
+  @Query("SELECT * FROM media_takes WHERE id = :takeId LIMIT 1")
+  suspend fun getById(takeId: Long): MediaTakeEntity?
+
+3-ب) StudioRepository.kt — استبدل دالة deleteTake بالكامل بالنسخة دي:
+
+  suspend fun deleteTake(takeId: Long) {
+      val take = database.mediaTakeDao().getById(takeId)
+      database.backupQueueDao().deleteByTakeId(takeId)
+      database.mediaTakeDao().deleteById(takeId)
+      // Deleting the row only used to remove it from the app: the JPEG/DNG/MP4 stayed on disk
+      // forever, so "delete" never freed a single byte of storage.
+      take?.let { row ->
+          listOfNotNull(row.mediaStoreUri, row.rawDngUri).forEach { uriString ->
+              runCatching {
+                  context.contentResolver.delete(android.net.Uri.parse(uriString), null, null)
+              }
+          }
+      }
+  }
+
+ملاحظة: الدالة بقت suspend و context موجود already في الكونستركتور. لو context مش
+متاح في الكلاس ده، ضيفه كـ private val في الكونستركتور (موجود في الكود الأصلي — تأكد بس).
+
+
+==================================================
+الإصلاح 4 — الميكروفون: الكوروتين الملغي مش بيفتح الـ AudioRecord
+الملف: app/src/main/java/com/example/engine/AudioMonitorEngine.kt
+==================================================
+
+المشكلة: إلغاء الكوروتين بس مش بيحرّر الميكروفون، لأن الثريد واقف جوّه
+AudioRecord.read() البلوكينج. النتيجة: الفيديو بيطلع بصوت مقطوع أو فاضي على معظم الأجهزة.
+
+4-أ) في آخر دالة الإيقاف (finally block) — ما تنضّفش المقبض إلا لو لسه هو نفسه:
+
+  } finally {
+      runCatching { recorder.stop() }
+      runCatching { recorder.release() }
+      // Only clear the shared handle if a newer recorder has not replaced it yet,
+      // otherwise resume-after-recording would kill the freshly opened instance.
+      if (audioRecord === recorder) audioRecord = null
+      _state.update { it.copy(isActive = false) }
+  }
+
+4-ب) في الدالة اللي بتوقف قبل تسجيل الفيديو (suspendBeforeVideoRecording)، بعد ما تلغي
+     الـ monitorJob و تخليها null، ضيف سطرين الإيقاف دول:
+
+  isExternalRecordingActive = true
+  monitorJob?.cancel()
+  monitorJob = null
+  // Coroutine cancellation alone does NOT release the microphone: the worker thread is
+  // parked inside the blocking AudioRecord.read(). Calling stop() here unblocks it so the
+  // hardware input is free before CameraX opens the audio track - otherwise the video
+  // pipeline ends up with a silent or failed audio track on most devices.
+  runCatching { audioRecord?.stop() }
+
+4-ج) في دالة حساب الـ dB — CameraX AudioStats.getAudioAmplitude() بيرجّع dBFS (<= 0) مش
+     قيمة خطية، فالكود القديم كان بيثبّت كل عيّنة على 1e-4 والويف فورم يفضل فلات على -60dB.
+     استبدل البلوك ده:
+
+  val alreadyDb = amplitudeLinear.isNaN() || amplitudeLinear <= 0.0
+  val rawDb = if (alreadyDb) {
+      amplitudeLinear.toFloat()
+  } else {
+      (20.0 * log10(amplitudeLinear)).toFloat()
+  }
+  val dbFs = (rawDb + _state.value.inputGainDb).coerceIn(-60f, 0f)
+  pushAudioReading(dbFs)
+
+  (البلوك القديم كان:
+    val gainMult = 10.0.pow(_state.value.inputGainDb / 20.0)
+    val clamped = (amplitudeLinear * gainMult).coerceIn(1e-4, 1.0)
+    val dbFs = (20.0 * log10(clamped)).toFloat().coerceIn(-60f, 0f) )
+
+
+==================================================
+الإصلاح 5 — الـ White Balance اليدوي بيسيب صبغة لونية للأبد
+الملف: app/src/main/java/com/example/engine/CameraEngine.kt
+==================================================
+
+5-أ) في دالة تطبيق الإعدادات اليدوية، بعد ما تجيب c2Control من boundCamera، وقبل ما تبني
+     CaptureRequestOptions.Builder — ضيف سطر التنضيف ده:
+
+  val c2Control = Camera2CameraControl.from(boundCamera.cameraControl)
+  // Camera2Interop MERGES options across calls, so leaving manual WB once leaves
+  // COLOR_CORRECTION_MODE=TRANSFORM_MATRIX (and the last gains) applied forever:
+  // a permanent colour cast after the user switches back to auto.
+  runCatching { c2Control.clearCaptureRequestOptions() }
+  val optionsBuilder = CaptureRequestOptions.Builder()
+
+5-ب) في كود تصوير RAW+JPG — لازم تتغير 3 حاجات:
+
+  (1) ترتيب الباراميترز في takePicture:
+      الكود القديم: capture.takePicture(rawOptions, jpegOptions, mainExecutor, callback)
+      الصح:        capture.takePicture(jpegOptions, rawOptions, mainExecutor, callback)
+      السبب: التوقيع هو (jpegOutputOptions, rawOutputOptions, ...). بالعكس، بايتات الـ JPEG
+      كانت بتنزل في مدخل الـ .dng والعكس.
+
+  (2) الميكانيكا: بدل completedCount/الشروط الملخبطة، استخدم عدّاد pendingOutputs + دالة
+      deliver() مرة واحدة بس، مع تايمر نجاه 2.5 ثانية عشان الشاتر ما يعلّقش لو فرع الـ RAW
+      فشل بصمت. الكود النهائي للبلوك:
+
+      val handler = android.os.Handler(android.os.Looper.getMainLooper())
+      var savedJpegUri: String? = null
+      var savedDngUri: String? = null
+      var pendingOutputs = 2
+      var delivered = false
+
+      fun deliver() {
+          if (delivered) return
+          val main = savedJpegUri ?: savedDngUri
+          if (main == null) {
+              delivered = true
+              handler.removeCallbacksAndMessages(null)
+              onError("RAW+JPG capture failed.")
+              return
+          }
+          delivered = true
+          handler.removeCallbacksAndMessages(null)
+          onCaptured(
+              CapturedMediaResult(
+                  mediaUri = main,
+                  rawDngUri = savedDngUri,
+                  fileName = if (savedJpegUri != null) "$baseName.jpg" else "$baseName.dng",
+                  mediaType = if (savedDngUri != null) "RAW_PHOTO" else "PHOTO",
+                  mimeType = if (savedJpegUri != null) "image/jpeg" else "image/x-adobe-dng",
+                  resolution = if (savedDngUri != null) "RAW DNG + Hi-Res JPG" else "Hi-Res Photo"
+              )
+          )
+      }
+
+      val callback = object : ImageCapture.OnImageSavedCallback {
+          override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+              val uri = outputFileResults.savedUri?.toString().orEmpty()
+              // The RAW output always lands on the .dng MediaStore entry, so the extension
+              // is a reliable discriminator now that the argument order is correct.
+              if (uri.contains(".dng", ignoreCase = true)) savedDngUri = uri else savedJpegUri = uri
+              pendingOutputs--
+              if (pendingOutputs <= 0) deliver()
+          }
+
+          override fun onError(exception: ImageCaptureException) {
+              pendingOutputs--
+              if (pendingOutputs <= 0) deliver()
+          }
+      }
+
+      // Safety net: if the RAW branch silently fails, never leave the shutter hanging.
+      handler.postDelayed({ deliver() }, 2500L)
+
+5-ج) في معالجة نهاية تسجيل الفيديو (VideoRecordEvent.Finalize) — الـ hasError() مش معناها
+     دايماً "مفيش ملف": source-inactive / حدود التخزين / حدود المدة بتسيب كليب سليم على الديسك.
+     الكود النهائي:
+
+  is VideoRecordEvent.Finalize -> {
+      recordingActiveFlag = false
+      activeRecording = null
+      val outputUri = event.outputResults.outputUri
+      val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
+      // A Finalize error does NOT always mean "no file": source-inactive, storage
+      // limits and duration limits still leave a perfectly playable clip on disk.
+      val salvageable = outputUri != android.net.Uri.EMPTY && durationMs > 500L
+      if (event.hasError() && !salvageable) {
+          onError("Recording stopped with error (${event.error}).")
+      } else {
+          if (event.hasError()) {
+              Log.w(TAG, "Finalize error ${event.error} but salvaged ${durationMs}ms")
+          }
+          onFinalized(
+              CapturedMediaResult(
+                  mediaUri = outputUri.toString(),
+                  fileName = fileName,
+                  mediaType = "VIDEO",
+                  mimeType = "video/mp4",
+                  durationMs = durationMs,
+                  resolution = preset.resolutionLabel,
+                  fps = preset.targetFps
+              )
+          )
+      }
+  }
+
+
+==================================================
+الإصلاح 6 — أسماء المشاريع بالعربي بتتحول ______
+الملف: app/src/main/java/com/example/security/InputSanitizer.kt
+==================================================
+
+المشكلة: النمط [^A-Za-z0-9 _\-] بيمسح أي حرف مش لاتيني، فاسم مشروع عربي = شرطات.
+
+المطلوب:
+  // \p{L} keeps non-Latin names (Arabic, Cyrillic, CJK...) intact. The old
+  // [^A-Za-z0-9 _-] pattern turned every Arabic project name into "______".
+  private val INVALID_PATH_CHARS = Regex("[^\\p{L}\\p{N} _\\-]")
+
+سيب CONTROL_CHARS و MULTI_SPACE زي ما هما.
+
+
+==================================================
+الإصلاح 7 — الرفع على Google Drive بيرجع 400 دايماً
+الملفات: app/src/main/java/com/example/sync/DriveApiService.kt
+         app/src/main/java/com/example/sync/DriveUploadWorker.kt
+==================================================
+
+المشكلة: Drive بيرفض multipart/form-data مع جزئية اسمها "metadata". هو عايز
+multipart/related بجزء JSON من غير اسم، بعده جزء الميديا.
+
+7-أ) DriveApiService.kt — شيل @Multipart و @Part و MultipartBody import، وخلي الدالة:
+
+  // The whole multipart/related envelope is built by the caller so the JSON part stays
+  // unnamed (Drive requirement) and the upload can stream with a real byte counter.
+  @POST("upload/drive/v3/files?uploadType=multipart")
+  suspend fun uploadFileMultipart(
+      @Header("Authorization") bearerToken: String,
+      @Body body: RequestBody
+  ): Response<DriveFileItem>
+
+7-ب) DriveUploadWorker.kt — ابنِ الـ envelope بإيدك. استبدل بناء metadataBody + streamingBody
+     + mediaPart بالكود ده، وغيّر النداء لـ body = relatedBody:
+
+  val boundary = "cinereel_" + java.util.UUID.randomUUID().toString().replace("-", "")
+  val headBytes = (
+      "--$boundary\r\n" +
+          "Content-Type: application/json; charset=UTF-8\r\n\r\n" +
+          metadataJson +
+          "\r\n--$boundary\r\n" +
+          "Content-Type: ${item.mimeType}\r\n\r\n"
+      ).toByteArray(Charsets.UTF_8)
+  val tailBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+
+  val relatedBody = object : RequestBody() {
+      override fun contentType() = "multipart/related; boundary=$boundary".toMediaType()
+
+      override fun contentLength(): Long =
+          if (totalBytes > 0L) headBytes.size + totalBytes + tailBytes.size else -1L
+
+      override fun writeTo(sink: BufferedSink) {
+          sink.write(headBytes)
+          val buffer = ByteArray(64 * 1024)
+          var uploaded = 0L
+          var lastReportedPct = 5
+
+          contentResolver.openInputStream(uri)?.use { input ->
+              while (true) {
+                  if (isStopped) throw CancellationException("Backup worker stopped")
+                  val read = input.read(buffer)
+                  if (read == -1) break
+                  sink.write(buffer, 0, read)
+                  uploaded += read
+                  if (totalBytes > 0L) {
+                      val pct = ((uploaded * 100L) / totalBytes).toInt()
+                      if (pct >= lastReportedPct + 5) {
+                          lastReportedPct = pct
+                          setProgress(progressData(pct))
+                      }
+                  }
+              }
+          } ?: throw IllegalStateException("Local footage file is no longer accessible.")
+          sink.write(tailBytes)
+      }
+  }
+
+  val response = driveApi.uploadFileMultipart(
+      bearerToken = bearer,
+      body = relatedBody
+  )
+
+  (سيب باقي منطق الدرجة/التقدّم/الـ retry زي ما هو. لو أسماء setProgress/progressData مختلفة
+   عندك، استخدم نفس أسماء المشروع — ما تعملش دوال جديدة.)
+
+
+==================================================
+الإصلاح 8 — طلب الصلاحيات ناقص على الأجهزة القديمة
+الملف: app/src/main/java/com/example/ui/camera/CameraScreen.kt
+==================================================
+
+8-أ) ضيف import android.os.Build.
+
+8-ب) قبل permissionLauncher ضيف قائمة الصلاحيات دي:
+
+  val requiredPermissions = remember {
+      buildList {
+          add(Manifest.permission.CAMERA)
+          add(Manifest.permission.RECORD_AUDIO)
+          if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+              add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+          }
+      }.toTypedArray()
+  }
+
+8-ج) في المكانين اللي فيهم:
+       permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+     استبدلهم بـ:
+       permissionLauncher.launch(requiredPermissions)
+
+
+==================================================
+الإصلاح 9 — التليمبرومبتر بيطفي نفسه
+الملف: app/src/main/java/com/example/ui/camera/TeleprompterOverlay.kt
+==================================================
+
+المشكلة: انتظار 64ms واحدة مش كفاية عشان scrollState.maxValue يتحدث (السكربتات الطويلة
+محتاجة أكتر من layout pass)، فـ maxValue يفضل صفر والتليمبرومبتر يقف فوراً.
+
+المطلوب في LaunchedEffect(isScrolling, wpm, activeScript.id):
+
+  if (isScrolling) {
+      // Long scripts can need several layout passes before maxValue becomes non-zero;
+      // the old single 64 ms wait made the teleprompter switch itself off instantly.
+      var waitedMs = 0L
+      while (scrollState.maxValue == 0 && waitedMs < 1500L) {
+          delay(32L)
+          waitedMs += 32L
+      }
+      if (scrollState.maxValue > 0) {
+          while (scrollState.value < scrollState.maxValue) {
+              ... // سيب حلقة التمرير زي ما هي
+          }
+      }
+  }
+
+
+==================================================
+الإصلاح 10 — التايمر بيصوّر مرتين
+الملف: app/src/main/java/com/example/viewmodel/CameraViewModel.kt
+==================================================
+
+المشكلة: دوسة تانية أثناء العد التنازلي كانت بتكمّل وتضرب صورة زيادة.
+
+10-أ) ضيف import kotlinx.coroutines.Job و الخاصية دي جوّه الكلاس:
+
+  private var countdownJob: Job? = null
+
+10-ب) استبدل بداية onPrimaryCaptureClick (بعد فحص isRecording) بـ:
+
+  if (countdownJob?.isActive == true) {
+      // Second press during the countdown used to fall through and fire a duplicate shot.
+      // Now it cancels the timer, which is what every camera app does.
+      countdownJob?.cancel()
+      countdownJob = null
+      _uiState.update { it.copy(countdownRemaining = 0) }
+      return
+  }
+  if (state.timerSeconds > 0) {
+      val seconds = state.timerSeconds
+      countdownJob = viewModelScope.launch {
+          for (sec in seconds downTo 1) {
+              _uiState.update { it.copy(countdownRemaining = sec) }
+              delay(1000L)
+          }
+          _uiState.update { it.copy(countdownRemaining = 0) }
+          // هنا: سيب باقي الكود اللي بيصوّر فعلاً زي ما هو
+      }
+  }
+
+
+==================================================
+الإصلاح 11 — استدعاءات Camera2 جوّه _uiState.update {}
+الملف: app/src/main/java/com/example/viewmodel/CameraViewModel.kt
+==================================================
+
+المشكلة: MutableStateFlow.update{} ممكن يعيد تشغيل اللامبدا أكتر من مرة لو في تعارض CAS،
+فكل ما تستدعي Camera2 جوّاه = ممكن N request من سحبة سلايدر واحدة.
+
+11-أ) updateManual:
+
+  // MutableStateFlow.update {} may re-run its lambda under CAS contention. Camera2 calls
+  // must not be issued from inside it, or a single slider drag can fire N requests.
+  val updated = transform(_uiState.value.manualSettings)
+  _uiState.update { it.copy(manualSettings = updated) }
+  cameraEngine.applyManualControls(updated, _uiState.value.hardwareCapabilities)
+
+11-ب) toggleProHud:
+
+  val expanded = !_uiState.value.isProHudExpanded
+  _uiState.update { it.copy(isProHudExpanded = expanded) }
+  cameraEngine.updateAnalyzerFlags(_uiState.value.manualSettings, expanded)
+
+11-ج) cycleFlashOption:
+
+  val values = FlashOption.entries
+  val nextFlash = values[(values.indexOf(_uiState.value.flashOption) + 1) % values.size]
+  _uiState.update { it.copy(flashOption = nextFlash) }
+  // Apply flash/torch in-place without triggering a full CameraX rebind flicker
+  cameraEngine.applyFlashModeInPlace(nextFlash)
+
+قاعدة عامة للملف: أي استدعاء لـ cameraEngine جوّه _uiState.update{} يطلع بره.
+
+
+==================================================
+الإصلاح 12 — سكريبت التوقيع (ملف جديد)
+الملف: scripts/setup-keystores.sh
+==================================================
+
+ضيف الملف ده كملف تنفيذي (chmod +x) بالمحتوى ده بالظبط:
+
+  #!/usr/bin/env bash
+  # Creates the two keystores that app/build.gradle.kts expects but .gitignore keeps out of git.
+  # Without them `./gradlew assembleDebug` fails on validateSigningDebug.
+  set -euo pipefail
+  cd "$(dirname "$0")/.."
+
+  if [ ! -f debug.keystore ]; then
+    echo "→ generating debug.keystore"
+    keytool -genkeypair -v -keystore debug.keystore \
+      -storepass android -keypass android \
+      -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+      -dname "CN=Android Debug,O=Android,C=US"
+  fi
+
+  if [ ! -f my-upload-key.jks ]; then
+    echo "→ generating my-upload-key.jks (change the passwords before publishing)"
+    keytool -genkeypair -v -keystore my-upload-key.jks \
+      -storepass cinereel2026 -keypass cinereel2026 \
+      -alias upload -keyalg RSA -keysize 2048 -validity 10000 \
+      -dname "CN=CinePro,O=CinePro,C=EG"
+    echo "export STORE_PASSWORD=cinereel2026"
+    echo "export KEY_PASSWORD=cinereel2026"
+  fi
+
+  echo "done."
+
+
+==================================================
+الإصلاح 13 — تأكيد إن الـ manifest ما فيهوش تبعيات جديدة
+الملف: app/src/main/AndroidManifest.xml
+==================================================
+
+مراجعة سريعة (مش تعديل): اتأكد إنه ما فيش <service> أو <provider> مضاف بالغلط، وإن
+WRITE_EXTERNAL_STORAGE مكتوبة maxSdkVersion="28" بس، وإن باقي الـ permissions
+(INTERNET / CAMERA / RECORD_AUDIO / إلخ) زي ما هي. لو لقيت صلاحية زايدة، شيلها
+واذكرها في الجدول في الآخر.
+
+
+--------------------------------------------------
+بعد التطبيق — التحقق محليًا (عندك، مش عند المساعد)
+--------------------------------------------------
+
+  bash scripts/setup-keystores.sh        # مرة واحدة قبل أي gradle
+  export STORE_PASSWORD=... KEY_PASSWORD=...   # غيّرهم قبل أي نشر
+  ./gradlew assembleDebug
+
+معايير القبول السريعة:
+1. سحب RAW+JPEG → افتح الـ .dng في Snapseed/Lightroom. بيفتح = ترتيب الباراميترز صح.
+2. الصورة تظهر في DCIM/CineReelPro وفي جاليري الجهاز = المسار صح.
+3. تسجيل فيديو بصوت → الصوت موجود ومش مقطوع = إصلاح الـ AudioRecord اشتغل.
+4. ارفع كليب على Drive → 200 مش 400.
+5. بدّل من White Balance اليدوي لأوتو → مفيش صبغة لونية باقية.
+6. تايمر 10 ثواني → صورة واحدة بس.
+7. تليمبرومبتر بسكربت طويل → بيمشي لآخره ومش بيقفل.
+8. اسم مشروع عربي → ظاهر عربي مش ______.
+9. امسح take → الملف يختفي من الجاليري والمساحة تتفرّغ.
+
+أي خطأ gradle يطلع بعد أول build حقيقي، ابعته وأنا أظبطه.
