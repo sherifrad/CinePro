@@ -1,0 +1,6 @@
+{
+  "name": "CineReel Pro",
+  "description": "Creator-focused Android camera and reel production studio with Pixel viewfinder, Pro Cinema HUD, RAW DNG & 10-bit HDR capture, teleprompter, on-device 3D LUT extraction, audio waveform monitoring, project gallery, and Wi-Fi Google Drive backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

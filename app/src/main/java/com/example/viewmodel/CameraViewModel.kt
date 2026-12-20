@@ -1,0 +1,525 @@
+package com.example.viewmodel
+
+import androidx.camera.core.CameraSelector
+import androidx.camera.view.PreviewView
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.LutProfileEntity
+import com.example.data.local.MediaTakeEntity
+import com.example.data.local.ProjectEntity
+import com.example.data.local.StudioSettings
+import com.example.data.local.TeleprompterScriptEntity
+import com.example.data.model.AudioMonitorState
+import com.example.data.model.CameraHardwareCapabilities
+import com.example.data.model.CaptureMode
+import com.example.data.model.FlashOption
+import com.example.data.model.FocusPeakingColor
+import com.example.data.model.HdrProfile
+import com.example.data.model.HistogramData
+import com.example.data.model.ManualCameraSettings
+import com.example.data.model.PeakingOverlayData
+import com.example.data.model.ProParameter
+import com.example.data.model.ReelPreset
+import com.example.data.model.ReelPresets
+import com.example.data.model.SafeZoneType
+import com.example.data.model.formatShutterSpeed
+import com.example.data.repository.StudioRepository
+import com.example.engine.AudioMonitorEngine
+import com.example.engine.CameraEngine
+import com.example.engine.HorizonSensorEngine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class CameraUiState(
+    val captureMode: CaptureMode = CaptureMode.PHOTO,
+    val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+    val zoomRatio: Float = 1.0f,
+    val flashOption: FlashOption = FlashOption.OFF,
+    val timerSeconds: Int = 0,
+    val countdownRemaining: Int = 0,
+    val isProHudExpanded: Boolean = false,
+    val selectedProParameter: ProParameter = ProParameter.SHUTTER,
+    val manualSettings: ManualCameraSettings = ManualCameraSettings(),
+    val activePreset: ReelPreset = ReelPresets.all.first(),
+    val hdrProfile: HdrProfile = HdrProfile.HLG_10BIT,
+    val safeZone: SafeZoneType = SafeZoneType.REELS_TIKTOK,
+    val activeLutId: Long? = null,
+    val lutIntensity: Float = 0.85f,
+    val isRecording: Boolean = false,
+    val recordingDurationMs: Long = 0L,
+    val shutterFlashPulse: Boolean = false,
+    val showTeleprompter: Boolean = false,
+    val teleprompterScrolling: Boolean = false,
+    val selectedScriptId: Long? = null,
+    val showScriptEditorSheet: Boolean = false,
+    val showPresetSheet: Boolean = false,
+    val showAudioRackSheet: Boolean = false,
+    val showHardwareInfoSheet: Boolean = false,
+    val hardwareCapabilities: CameraHardwareCapabilities = CameraHardwareCapabilities(),
+    val statusToast: String? = null
+)
+
+class CameraViewModel(
+    private val repository: StudioRepository,
+    val cameraEngine: CameraEngine,
+    val audioMonitorEngine: AudioMonitorEngine,
+    val horizonSensorEngine: HorizonSensorEngine
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(CameraUiState())
+    val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+    val settings: StateFlow<StudioSettings> = repository.settings.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), StudioSettings()
+    )
+
+    val activeProject: StateFlow<ProjectEntity?> = repository.activeProject.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), null
+    )
+
+    val latestTake: StateFlow<MediaTakeEntity?> = repository.latestTake.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), null
+    )
+
+    val lutProfiles: StateFlow<List<LutProfileEntity>> = repository.lutProfiles.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
+    val scripts: StateFlow<List<TeleprompterScriptEntity>> = repository.scripts.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
+    private val _histogramFlow = MutableStateFlow(HistogramData())
+    val histogramFlow: StateFlow<HistogramData> = _histogramFlow.asStateFlow()
+
+    private val _peakingFlow = MutableStateFlow(PeakingOverlayData())
+    val peakingFlow: StateFlow<PeakingOverlayData> = _peakingFlow.asStateFlow()
+
+    val audioState: StateFlow<AudioMonitorState> = audioMonitorEngine.state
+    val rollDegrees: StateFlow<Float> = horizonSensorEngine.rollDegrees
+    val thermalWarning: StateFlow<String?> = cameraEngine.thermalWarning
+
+    init {
+        cameraEngine.setCallbacks(
+            onTelemetry = { hist, peaking ->
+                _histogramFlow.value = hist
+                _peakingFlow.value = peaking
+            },
+            onCapabilities = { caps ->
+                _uiState.update { it.copy(hardwareCapabilities = caps) }
+            },
+            onAudioAmplitude = { amp ->
+                audioMonitorEngine.feedRecordingAmplitude(amp)
+            },
+            onDurationUpdate = { durationMs ->
+                _uiState.update { it.copy(recordingDurationMs = durationMs) }
+            }
+        )
+    }
+
+    fun bindCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        val state = _uiState.value
+        val curSettings = settings.value
+        cameraEngine.bindCamera(
+            lifecycleOwner = lifecycleOwner,
+            previewView = previewView,
+            lensFacing = state.lensFacing,
+            mode = state.captureMode,
+            preset = state.activePreset,
+            hdrProfile = state.hdrProfile,
+            rawEnabled = curSettings.rawDngEnabled,
+            flashOption = state.flashOption,
+            manualSettings = state.manualSettings,
+            onError = { msg -> postToast(msg) }
+        )
+    }
+
+    fun startSensorsAndAudio(hasAudioPermission: Boolean) {
+        horizonSensorEngine.start()
+        cameraEngine.startThermalMonitoring()
+        audioMonitorEngine.startMonitoring(viewModelScope, hasAudioPermission)
+    }
+
+    fun stopSensorsAndAudio() {
+        horizonSensorEngine.stop()
+        cameraEngine.stopThermalMonitoring()
+        audioMonitorEngine.stopMonitoring()
+    }
+
+    fun setCaptureMode(mode: CaptureMode) {
+        if (_uiState.value.isRecording) return
+        _uiState.update { it.copy(captureMode = mode) }
+    }
+
+    fun toggleLensFacing() {
+        if (_uiState.value.isRecording) return
+        _uiState.update { state ->
+            val next = if (state.lensFacing == CameraSelector.LENS_FACING_BACK) {
+                CameraSelector.LENS_FACING_FRONT
+            } else {
+                CameraSelector.LENS_FACING_BACK
+            }
+            state.copy(lensFacing = next, zoomRatio = 1.0f)
+        }
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        _uiState.update { it.copy(zoomRatio = ratio) }
+        cameraEngine.setZoomRatio(ratio)
+    }
+
+    fun cycleFlashOption() {
+        var nextFlash = FlashOption.OFF
+        _uiState.update { state ->
+            val values = FlashOption.entries
+            nextFlash = values[(values.indexOf(state.flashOption) + 1) % values.size]
+            state.copy(flashOption = nextFlash)
+        }
+        // Apply flash/torch in-place without triggering a full CameraX rebind flicker
+        cameraEngine.applyFlashModeInPlace(nextFlash)
+    }
+
+    fun cycleTimer() {
+        _uiState.update { state ->
+            val next = when (state.timerSeconds) {
+                0 -> 3
+                3 -> 10
+                else -> 0
+            }
+            state.copy(timerSeconds = next)
+        }
+    }
+
+    fun toggleProHud() {
+        _uiState.update { state ->
+            val expanded = !state.isProHudExpanded
+            cameraEngine.updateAnalyzerFlags(state.manualSettings, expanded)
+            state.copy(isProHudExpanded = expanded)
+        }
+    }
+
+    fun selectProParameter(param: ProParameter) {
+        _uiState.update { state ->
+            cameraEngine.updateAnalyzerFlags(state.manualSettings, true)
+            state.copy(selectedProParameter = param, isProHudExpanded = true)
+        }
+    }
+
+    fun updateManualShutter(shutterNs: Long) {
+        updateManual { it.copy(isManualShutter = true, shutterSpeedNs = shutterNs) }
+    }
+
+    fun updateManualIso(iso: Int) {
+        updateManual { it.copy(isManualIso = true, isoValue = iso) }
+    }
+
+    fun updateManualFocus(normalized: Float) {
+        updateManual { it.copy(isManualFocus = true, focusDistanceNormalized = normalized) }
+    }
+
+    fun updateManualWb(kelvin: Int) {
+        updateManual { it.copy(isManualWb = true, whiteBalanceKelvin = kelvin) }
+    }
+
+    fun resetParameterToAuto(param: ProParameter) {
+        updateManual { cur ->
+            when (param) {
+                ProParameter.SHUTTER -> cur.copy(isManualShutter = false)
+                ProParameter.ISO -> cur.copy(isManualIso = false)
+                ProParameter.FOCUS -> cur.copy(isManualFocus = false)
+                ProParameter.WB -> cur.copy(isManualWb = false)
+                ProParameter.PEAKING -> cur.copy(focusPeakingEnabled = false)
+                ProParameter.LUT -> cur
+            }
+        }
+        if (param == ProParameter.LUT) {
+            _uiState.update { it.copy(activeLutId = null) }
+        }
+    }
+
+    fun setExposureCompensation(index: Int) {
+        updateManual { it.copy(exposureCompensationIndex = index, isManualIso = false, isManualShutter = false) }
+    }
+
+    fun setShadowLift(lift: Float) {
+        updateManual { it.copy(shadowLift = lift.coerceIn(-1f, 1f)) }
+    }
+
+    fun toggleFocusPeaking() {
+        updateManual { it.copy(focusPeakingEnabled = !it.focusPeakingEnabled) }
+    }
+
+    fun setFocusPeakingColor(color: FocusPeakingColor) {
+        updateManual { it.copy(focusPeakingColor = color, focusPeakingEnabled = true) }
+    }
+
+    fun setFocusPeakingSensitivity(sensitivity: Float) {
+        updateManual { it.copy(focusPeakingSensitivity = sensitivity.coerceIn(0.15f, 0.95f), focusPeakingEnabled = true) }
+    }
+
+    fun toggleZebra() {
+        updateManual { it.copy(zebraEnabled = !it.zebraEnabled) }
+    }
+
+    fun toggleHistogram() {
+        updateManual { it.copy(histogramEnabled = !it.histogramEnabled) }
+    }
+
+    private fun updateManual(transform: (ManualCameraSettings) -> ManualCameraSettings) {
+        _uiState.update { state ->
+            val updated = transform(state.manualSettings)
+            cameraEngine.applyManualControls(updated, state.hardwareCapabilities)
+            state.copy(manualSettings = updated)
+        }
+    }
+
+    fun applyReelPreset(preset: ReelPreset) {
+        _uiState.update {
+            it.copy(
+                activePreset = preset,
+                hdrProfile = preset.hdrProfile,
+                safeZone = preset.safeZone,
+                captureMode = CaptureMode.VIDEO,
+                showPresetSheet = false
+            )
+        }
+        postToast("Preset active: ${preset.title}")
+    }
+
+    fun setHdrProfile(profile: HdrProfile) {
+        _uiState.update { it.copy(hdrProfile = profile) }
+    }
+
+    fun setSafeZone(zone: SafeZoneType) {
+        _uiState.update { it.copy(safeZone = zone) }
+    }
+
+    fun applyLut(lutId: Long?, intensity: Float? = null) {
+        _uiState.update { state ->
+            state.copy(
+                activeLutId = lutId,
+                lutIntensity = intensity ?: state.lutIntensity
+            )
+        }
+    }
+
+    fun setLutIntensity(intensity: Float) {
+        _uiState.update { it.copy(lutIntensity = intensity.coerceIn(0f, 1f)) }
+    }
+
+    fun toggleRawDng() {
+        viewModelScope.launch {
+            val next = !settings.value.rawDngEnabled
+            repository.preferences.setRawDng(next)
+            postToast(if (next) "RAW DNG + JPEG capture enabled" else "JPEG-only photo mode")
+        }
+    }
+
+    fun toggleGridOverlay() {
+        viewModelScope.launch {
+            repository.preferences.setGridOverlay(!settings.value.gridOverlayEnabled)
+        }
+    }
+
+    fun toggleHorizonLeveler() {
+        viewModelScope.launch {
+            repository.preferences.setHorizonLeveler(!settings.value.horizonLevelerEnabled)
+        }
+    }
+
+    // Teleprompter controls
+    fun toggleTeleprompter() {
+        _uiState.update { state ->
+            val defaultId = state.selectedScriptId ?: scripts.value.firstOrNull()?.id
+            state.copy(
+                showTeleprompter = !state.showTeleprompter,
+                selectedScriptId = defaultId,
+                teleprompterScrolling = false
+            )
+        }
+    }
+
+    fun toggleTeleprompterScrolling() {
+        _uiState.update { it.copy(teleprompterScrolling = !it.teleprompterScrolling) }
+    }
+
+    fun selectScript(scriptId: Long) {
+        _uiState.update { it.copy(selectedScriptId = scriptId, showTeleprompter = true) }
+    }
+
+    fun saveScript(script: TeleprompterScriptEntity) {
+        viewModelScope.launch {
+            val id = repository.saveScript(script.copy(updatedAt = System.currentTimeMillis()))
+            _uiState.update { it.copy(selectedScriptId = id, showScriptEditorSheet = false, showTeleprompter = true) }
+        }
+    }
+
+    fun deleteScript(scriptId: Long) {
+        viewModelScope.launch { repository.deleteScript(scriptId) }
+    }
+
+    fun setShowScriptEditorSheet(show: Boolean) = _uiState.update { it.copy(showScriptEditorSheet = show) }
+    fun setShowPresetSheet(show: Boolean) = _uiState.update { it.copy(showPresetSheet = show) }
+    fun setShowAudioRackSheet(show: Boolean) {
+        if (show) audioMonitorEngine.refreshInputDevices()
+        _uiState.update { it.copy(showAudioRackSheet = show) }
+    }
+    fun setShowHardwareInfoSheet(show: Boolean) = _uiState.update { it.copy(showHardwareInfoSheet = show) }
+
+    // Capture trigger (respects timer and teleprompter auto-scroll)
+    fun onPrimaryCaptureClick(hasAudioPermission: Boolean) {
+        val state = _uiState.value
+        if (state.isRecording) {
+            stopVideoRecording(hasAudioPermission)
+            return
+        }
+        if (state.timerSeconds > 0 && state.countdownRemaining == 0) {
+            viewModelScope.launch {
+                for (sec in state.timerSeconds downTo 1) {
+                    _uiState.update { it.copy(countdownRemaining = sec) }
+                    delay(1000L)
+                }
+                _uiState.update { it.copy(countdownRemaining = 0) }
+                executeCaptureNow(hasAudioPermission)
+            }
+        } else {
+            executeCaptureNow(hasAudioPermission)
+        }
+    }
+
+    private fun executeCaptureNow(hasAudioPermission: Boolean) {
+        val state = _uiState.value
+        val project = activeProject.value
+        val projectId = project?.id ?: 1L
+        val projectName = project?.name ?: "Reel Production 01"
+        val activeLutName = lutProfiles.value.firstOrNull { it.id == state.activeLutId }?.name ?: "Rec.709 Natural"
+        val lensLabel = String.format(java.util.Locale.US, "%.1f×", state.zoomRatio)
+        val shutterLabel = if (state.manualSettings.isManualShutter) {
+            formatShutterSpeed(state.manualSettings.shutterSpeedNs)
+        } else "AUTO"
+        val isoVal = if (state.manualSettings.isManualIso) state.manualSettings.isoValue else 0
+
+        if (state.captureMode.isVideo) {
+            audioMonitorEngine.pauseForVideoRecording()
+            cameraEngine.startVideoRecording(
+                projectName = projectName,
+                preset = state.activePreset,
+                hasAudioPermission = hasAudioPermission,
+                onStarted = {
+                    val activeScript = scripts.value.firstOrNull { it.id == _uiState.value.selectedScriptId }
+                    val autoScroll = _uiState.value.showTeleprompter && (activeScript?.autoStartOnRecord == true)
+                    _uiState.update {
+                        it.copy(
+                            isRecording = true,
+                            recordingDurationMs = 0L,
+                            teleprompterScrolling = if (autoScroll) true else it.teleprompterScrolling
+                        )
+                    }
+                },
+                onFinalized = { result ->
+                    _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
+                    viewModelScope.launch {
+                        repository.recordCapturedTake(
+                            MediaTakeEntity(
+                                projectId = projectId,
+                                mediaStoreUri = result.mediaUri,
+                                fileName = result.fileName,
+                                mediaType = result.mediaType,
+                                mimeType = result.mimeType,
+                                durationMs = result.durationMs,
+                                resolution = result.resolution,
+                                fps = result.fps,
+                                hdrProfile = state.hdrProfile.shortBadge,
+                                iso = isoVal,
+                                shutterDisplay = shutterLabel,
+                                lensLabel = lensLabel,
+                                lutName = activeLutName,
+                                audioSource = audioMonitorEngine.selectedDeviceLabel()
+                            )
+                        )
+                        postToast("Reel saved to $projectName & queued for Drive backup")
+                    }
+                },
+                onError = { err ->
+                    _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
+                    postToast(err)
+                }
+            )
+        } else {
+            triggerShutterFlash()
+            cameraEngine.capturePhoto(
+                projectName = projectName,
+                rawEnabled = settings.value.rawDngEnabled,
+                supportsRaw = state.hardwareCapabilities.supportsRawDng,
+                onCaptured = { result ->
+                    viewModelScope.launch {
+                        repository.recordCapturedTake(
+                            MediaTakeEntity(
+                                projectId = projectId,
+                                mediaStoreUri = result.mediaUri,
+                                rawDngUri = result.rawDngUri,
+                                fileName = result.fileName,
+                                mediaType = result.mediaType,
+                                mimeType = result.mimeType,
+                                resolution = result.resolution,
+                                hdrProfile = state.hdrProfile.shortBadge,
+                                iso = isoVal,
+                                shutterDisplay = shutterLabel,
+                                lensLabel = lensLabel,
+                                lutName = activeLutName,
+                                audioSource = "—"
+                            )
+                        )
+                        val label = if (result.rawDngUri != null) "RAW DNG + JPG saved" else "Photo saved"
+                        postToast("$label to $projectName")
+                    }
+                },
+                onError = { err -> postToast(err) }
+            )
+        }
+    }
+
+    private fun stopVideoRecording(hasAudioPermission: Boolean) {
+        cameraEngine.stopVideoRecording()
+        _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+        audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
+    }
+
+    private fun triggerShutterFlash() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(shutterFlashPulse = true) }
+            delay(130L)
+            _uiState.update { it.copy(shutterFlashPulse = false) }
+        }
+    }
+
+    fun postToast(message: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusToast = message) }
+            delay(2800L)
+            _uiState.update { cur -> if (cur.statusToast == message) cur.copy(statusToast = null) else cur }
+        }
+    }
+
+    class Factory(
+        private val repository: StudioRepository,
+        private val cameraEngine: CameraEngine,
+        private val audioMonitorEngine: AudioMonitorEngine,
+        private val horizonSensorEngine: HorizonSensorEngine
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return CameraViewModel(repository, cameraEngine, audioMonitorEngine, horizonSensorEngine) as T
+        }
+    }
+}
