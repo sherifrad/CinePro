@@ -147,7 +147,7 @@ fun AudioRackSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text("Audio Monitor & Mic Routing", style = MaterialTheme.typography.headlineSmall, color = ChalkWhite)
                     Text("Real-time dBFS waveform & external USB-C / BT inputs", style = MaterialTheme.typography.bodySmall, color = CoolTitanium)
                 }

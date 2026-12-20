@@ -342,7 +342,8 @@ fun ColorLabScreen(
                                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (isApplied) "Active on Camera" else "Apply to Camera",
+                                        text = if (isApplied) "Active on Camera" else "Apply LUT",
+                                        maxLines = 1,
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                 }
@@ -423,7 +424,11 @@ fun ColorLabScreen(
                                         .height(48.dp)
                                         .testTag("extract_video_grade_button")
                                 ) {
-                                    Text("Pick Reference Video", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "Pick Video",
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = { cubeImporter.launch(arrayOf("*/*")) },
