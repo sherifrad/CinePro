@@ -19,6 +19,7 @@ data class StudioSettings(
     val gridOverlayEnabled: Boolean = true,
     val horizonLevelerEnabled: Boolean = true,
     val rawDngEnabled: Boolean = true,
+    val highResPhotoEnabled: Boolean = false,
     val driveAccountEmail: String? = null,
     val driveAccessToken: String? = null,
     val driveRootFolderId: String? = null
@@ -33,6 +34,7 @@ class StudioPreferences(private val context: Context) {
         val GRID_OVERLAY = booleanPreferencesKey("grid_overlay_enabled")
         val HORIZON_LEVELER = booleanPreferencesKey("horizon_leveler_enabled")
         val RAW_DNG = booleanPreferencesKey("raw_dng_enabled")
+        val HIGH_RES_PHOTO = booleanPreferencesKey("high_res_photo_enabled")
         val DRIVE_EMAIL = stringPreferencesKey("drive_account_email")
         val DRIVE_TOKEN_ENC = stringPreferencesKey("drive_access_token_enc")
         val DRIVE_TOKEN_LEGACY = stringPreferencesKey("drive_access_token")
@@ -47,6 +49,7 @@ class StudioPreferences(private val context: Context) {
             gridOverlayEnabled = prefs[Keys.GRID_OVERLAY] ?: true,
             horizonLevelerEnabled = prefs[Keys.HORIZON_LEVELER] ?: true,
             rawDngEnabled = prefs[Keys.RAW_DNG] ?: true,
+            highResPhotoEnabled = prefs[Keys.HIGH_RES_PHOTO] ?: false,
             driveAccountEmail = prefs[Keys.DRIVE_EMAIL],
             driveAccessToken = decryptedToken,
             driveRootFolderId = prefs[Keys.DRIVE_ROOT_FOLDER]
@@ -71,6 +74,19 @@ class StudioPreferences(private val context: Context) {
 
     suspend fun setRawDng(enabled: Boolean) {
         context.studioDataStore.edit { it[Keys.RAW_DNG] = enabled }
+    }
+
+    suspend fun setHighResPhoto(enabled: Boolean) {
+        context.studioDataStore.edit { it[Keys.HIGH_RES_PHOTO] = enabled }
+    }
+
+    suspend fun toggleHighResPhoto(): Boolean {
+        var updated = false
+        context.studioDataStore.edit { prefs ->
+            updated = !(prefs[Keys.HIGH_RES_PHOTO] ?: false)
+            prefs[Keys.HIGH_RES_PHOTO] = updated
+        }
+        return updated
     }
 
     suspend fun saveDriveAuth(email: String?, accessToken: String?) {

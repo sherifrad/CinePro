@@ -3,6 +3,9 @@ package com.example.ui.camera
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.os.Build
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,6 +104,7 @@ import com.example.data.model.FocusPeakingColor
 import com.example.data.model.HistogramData
 import com.example.data.model.PeakingOverlayData
 import com.example.data.model.SafeZoneType
+import com.example.engine.LutColorEngine
 import com.example.ui.theme.ChalkWhite
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CoolTitanium
@@ -190,6 +194,17 @@ fun CameraScreen(
         return
     }
 
+    val activeLut = remember(luts, uiState.activeLutId) {
+        luts.firstOrNull { it.id == uiState.activeLutId }
+    }
+    val lutOverlayColors = remember(activeLut) {
+        activeLut?.paletteHexCsv
+            ?.split(",")
+            ?.mapNotNull { hex -> runCatching { Color(AndroidColor.parseColor(hex.trim())) }.getOrNull() }
+            ?.takeIf { it.size >= 3 }
+    }
+    val needsCompatiblePreview = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeLut != null
+
     val previewView = remember {
         PreviewView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -197,19 +212,52 @@ fun CameraScreen(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            implementationMode = if (needsCompatiblePreview) {
+                PreviewView.ImplementationMode.COMPATIBLE
+            } else {
+                PreviewView.ImplementationMode.PERFORMANCE
+            }
         }
     }
 
     // Flash/torch is applied in-place via CameraEngine.applyFlashModeInPlace() to avoid preview flicker.
+    // Never unbind/rebind while recording video; defer COMPATIBLE/PERFORMANCE switch until recording stops.
     LaunchedEffect(
         uiState.captureMode,
         uiState.lensFacing,
         uiState.activePreset.id,
         uiState.hdrProfile,
-        settings.rawDngEnabled
+        settings.rawDngEnabled,
+        settings.highResPhotoEnabled,
+        needsCompatiblePreview,
+        uiState.isRecording
     ) {
+        if (uiState.isRecording) return@LaunchedEffect
+        val targetImplMode = if (needsCompatiblePreview) {
+            PreviewView.ImplementationMode.COMPATIBLE
+        } else {
+            PreviewView.ImplementationMode.PERFORMANCE
+        }
+        if (previewView.implementationMode != targetImplMode) {
+            previewView.implementationMode = targetImplMode
+        }
         viewModel.bindCamera(lifecycleOwner, previewView)
+    }
+
+    // Apply real-time LUT ColorMatrix RenderEffect on API 31+ (TextureView COMPATIBLE mode required).
+    LaunchedEffect(activeLut, uiState.lutIntensity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                if (activeLut != null && uiState.lutIntensity > 0.02f) {
+                    val matrix = LutColorEngine.parseColorMatrix(activeLut.colorMatrixCsv, uiState.lutIntensity)
+                    previewView.setRenderEffect(
+                        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix))
+                    )
+                } else {
+                    previewView.setRenderEffect(null)
+                }
+            }
+        }
     }
 
     var focusReticlePos by remember { mutableStateOf<Offset?>(null) }
@@ -234,16 +282,6 @@ fun CameraScreen(
         }
     }
 
-    val activeLut = remember(luts, uiState.activeLutId) {
-        luts.firstOrNull { it.id == uiState.activeLutId }
-    }
-    val lutOverlayColors = remember(activeLut) {
-        activeLut?.paletteHexCsv
-            ?.split(",")
-            ?.mapNotNull { hex -> runCatching { Color(AndroidColor.parseColor(hex.trim())) }.getOrNull() }
-            ?.takeIf { it.size >= 3 }
-    }
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -252,7 +290,7 @@ fun CameraScreen(
         val isLandscape = maxWidth > maxHeight
         val maxTeleprompterDragDp = (maxHeight - 220.dp).coerceAtLeast(100.dp)
 
-        // 1. Live CameraX PreviewView in SurfaceView PERFORMANCE mode with tap-to-focus & pinch-to-zoom
+        // 1. Live CameraX PreviewView (PERFORMANCE by default, COMPATIBLE for API 31+ LUT RenderEffect) with tap-to-focus & pinch-to-zoom
         AndroidView(
             factory = { previewView },
             modifier = Modifier
@@ -274,8 +312,8 @@ fun CameraScreen(
                 .testTag("camera_viewfinder")
         )
 
-        // Subtle real-time LUT color-grade preview wash when a custom/cinema LUT is active
-        if (lutOverlayColors != null && uiState.lutIntensity > 0.02f) {
+        // API < 31 fallback: subtle real-time LUT color-grade preview wash when a custom/cinema LUT is active
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && lutOverlayColors != null && uiState.lutIntensity > 0.02f) {
             val alpha = (uiState.lutIntensity * 0.24f).coerceIn(0f, 0.28f)
             Box(
                 modifier = Modifier
@@ -877,6 +915,8 @@ fun CameraScreen(
             activeHdr = uiState.hdrProfile,
             activeSafeZone = uiState.safeZone,
             capabilities = uiState.hardwareCapabilities,
+            highResPhotoEnabled = settings.highResPhotoEnabled,
+            onToggleHighResPhoto = viewModel::toggleHighResPhoto,
             onSelectPreset = viewModel::applyReelPreset,
             onSelectHdr = viewModel::setHdrProfile,
             onSelectSafeZone = viewModel::setSafeZone,

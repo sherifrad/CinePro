@@ -34,6 +34,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -197,6 +199,7 @@ class CameraEngine(private val context: Context) {
         rawEnabled: Boolean,
         flashOption: FlashOption,
         manualSettings: ManualCameraSettings,
+        highResEnabled: Boolean = false,
         onError: (String) -> Unit
     ) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -278,13 +281,21 @@ class CameraEngine(private val context: Context) {
                 } else {
                     val captureBuilder = ImageCapture.Builder()
                         .setCaptureMode(
-                            if (mode == CaptureMode.NIGHT || mode == CaptureMode.PORTRAIT) {
+                            if (shouldMaximizePhotoQuality(mode, highResEnabled)) {
                                 ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
                             } else {
                                 ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
                             }
                         )
                         .setFlashMode(mapFlashMode(flashOption))
+
+                    if (highResEnabled && mode == CaptureMode.PHOTO) {
+                        captureBuilder.setResolutionSelector(
+                            ResolutionSelector.Builder()
+                                .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                                .build()
+                        )
+                    }
 
                     if (mode == CaptureMode.PORTRAIT && preBindCaps.supportsBokehSceneMode &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
@@ -305,13 +316,30 @@ class CameraEngine(private val context: Context) {
                     imageCapture = captureBuilder.build()
                     videoCapture = null
 
-                    camera = provider.bindToLifecycle(
-                        lifecycleOwner,
-                        selector,
-                        preview,
-                        imageCapture,
-                        analyzer
-                    )
+                    camera = try {
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            imageCapture,
+                            analyzer
+                        )
+                    } catch (photoErr: Exception) {
+                        Log.w(TAG, "Photo bind failed with high-res/RAW combo; retrying standard JPEG: ${photoErr.message}")
+                        provider.unbindAll()
+                        val fallbackCapture = ImageCapture.Builder()
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .setFlashMode(mapFlashMode(flashOption))
+                            .build()
+                        imageCapture = fallbackCapture
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            fallbackCapture,
+                            analyzer
+                        )
+                    }
                 }
 
                 camera?.let { bound ->
@@ -1075,6 +1103,9 @@ class CameraEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "CameraEngine"
+
+        internal fun shouldMaximizePhotoQuality(mode: CaptureMode, highResEnabled: Boolean): Boolean =
+            mode == CaptureMode.NIGHT || mode == CaptureMode.PORTRAIT || (mode == CaptureMode.PHOTO && highResEnabled)
 
         internal fun buildLensPills(minZoom: Float, maxZoom: Float, isBack: Boolean): List<Float> = buildList {
             if (minZoom <= 0.75f && isBack) add(0.6f)

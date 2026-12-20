@@ -20,3 +20,11 @@
 | DEBT-07 | Robolectric | HIGH | RESOLVED | Updated `@Config(sdk = [36])` to `@Config(sdk = [35])` for Java 17 compatibility |
 | DEBT-08 | ReelPresets | LOW | RESOLVED | Fixed `cinema_log_24` `aspectRatio` from `9f / 16f` to `16f / 9f` |
 | DEBT-09 | Device Deploy | LOW | RESOLVED | Uninstalled mismatched APK, installed new debug build on Honor 400 (`DNY-NX9`), zero crash logs, user confirmed |
+
+## Sprint 2 Records
+- `PHASE_1_S2`: Wrote `.agents/SPEC_SPRINT_2.md` (`ORACLE-S2-01`..`ORACLE-S2-06`).
+- `PHASE_1B_S2`: Test Designer lane (`c52e846c-ad62-4ba8-b676-19ae7f7c428e`) added `Sprint2Honor400Test.kt` (5 tests) before production edits.
+- `PHASE_2_S2`: Builder lane (`99d8fefb-0605-4d17-b8b6-eec5f8c59b44`) implemented high-res capture toggle and API 31+ `RenderEffect` LUT preview.
+- `REVIEW`: author=99d8fefb-0605-4d17-b8b6-eec5f8c59b44 reviewer=325e02cf-3193-4d5c-b614-083d052746c8 independence=same-family verdict=CHANGES_REQUESTED (1 Hard Blocker: `needsCompatiblePreview` rebind during active recording; 3 Deferred Shortcuts: non-atomic toggle, dual TalkBack switch target, photo bind fallback).
+- `FIX_S2`: Orchestrator applied all 4 fixes (recording-safe `LaunchedEffect`, atomic `StudioPreferences.toggleHighResPhoto()`, `Modifier.toggleable(Role.Switch)`, photo `bindToLifecycle` fallback). Fix was not sent for a second review round.
+- `PHASE_4_S2`: `./gradlew testDebugUnitTest assembleDebug --no-daemon` passed (15s, exit 0, 22/22 tests passed).

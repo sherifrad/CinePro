@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -168,6 +172,8 @@ fun ReelPresetsAndHdrSheet(
     activeHdr: HdrProfile,
     activeSafeZone: SafeZoneType,
     capabilities: CameraHardwareCapabilities,
+    highResPhotoEnabled: Boolean = false,
+    onToggleHighResPhoto: () -> Unit = {},
     onSelectPreset: (ReelPreset) -> Unit,
     onSelectHdr: (HdrProfile) -> Unit,
     onSelectSafeZone: (SafeZoneType) -> Unit,
@@ -224,6 +230,49 @@ fun ReelPresetsAndHdrSheet(
                             "Shutter ${formatShutterSpeed(capabilities.shutterNsRange.first)}–${formatShutterSpeed(capabilities.shutterNsRange.last)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = OpticalCyan
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = GunmetalSurface,
+                border = BorderStroke(1.dp, if (highResPhotoEnabled) CinemaAmber else HairlineOptical),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = highResPhotoEnabled,
+                        role = Role.Switch,
+                        onValueChange = { onToggleHighResPhoto() }
+                    )
+                    .testTag("high_res_photo_row")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "High-Res Photo Capture",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ChalkWhite
+                        )
+                        Text(
+                            text = capabilities.maxResLabel ?: "Highest available sensor resolution",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CoolTitanium
+                        )
+                    }
+                    Switch(
+                        checked = highResPhotoEnabled,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = OpticalBlack,
+                            checkedTrackColor = CinemaAmber
+                        )
                     )
                 }
             }

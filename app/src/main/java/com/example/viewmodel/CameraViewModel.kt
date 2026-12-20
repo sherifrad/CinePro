@@ -147,6 +147,7 @@ class CameraViewModel(
             rawEnabled = curSettings.rawDngEnabled,
             flashOption = state.flashOption,
             manualSettings = state.manualSettings,
+            highResEnabled = curSettings.highResPhotoEnabled,
             onError = { msg -> postToast(msg) }
         )
     }
@@ -338,6 +339,13 @@ class CameraViewModel(
             val next = !settings.value.rawDngEnabled
             repository.preferences.setRawDng(next)
             postToast(if (next) "RAW DNG + JPEG capture enabled" else "JPEG-only photo mode")
+        }
+    }
+
+    fun toggleHighResPhoto() {
+        viewModelScope.launch {
+            val next = repository.preferences.toggleHighResPhoto()
+            postToast(if (next) "High-res photo capture enabled" else "Standard photo resolution")
         }
     }
 
