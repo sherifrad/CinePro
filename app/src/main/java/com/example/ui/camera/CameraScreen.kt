@@ -2,9 +2,9 @@ package com.example.ui.camera
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Color as AndroidColor
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
+import androidx.core.graphics.toColorInt
 import android.os.Build
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -202,7 +202,7 @@ fun CameraScreen(
     val lutOverlayColors = remember(activeLut) {
         activeLut?.paletteHexCsv
             ?.split(",")
-            ?.mapNotNull { hex -> runCatching { Color(AndroidColor.parseColor(hex.trim())) }.getOrNull() }
+            ?.mapNotNull { hex -> runCatching { Color(hex.trim().toColorInt()) }.getOrNull() }
             ?.takeIf { it.size >= 3 }
     }
     val needsCompatiblePreview = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeLut != null
@@ -670,15 +670,16 @@ fun CameraScreen(
             }
         }
 
-        // Status Toast Banner
+        // Status Toast Banner (top-anchored so open bottom sheets never obscure feedback)
         uiState.statusToast?.let { toast ->
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = GunmetalSurface.copy(alpha = 0.94f),
                 border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.6f)),
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 24.dp, end = 24.dp)
             ) {
                 Text(
                     text = toast,

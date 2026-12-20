@@ -1,6 +1,6 @@
 package com.example.ui.colorlab
 
-import android.graphics.Color as AndroidColor
+import androidx.core.graphics.toColorInt
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -299,7 +299,7 @@ fun ColorLabScreen(
                                     Text("TONAL PALETTE (SHADOWS → HIGHLIGHTS)", style = MaterialTheme.typography.labelSmall, color = CoolTitanium)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         selectedLut.paletteHexCsv.split(",").take(5).forEach { hex ->
-                                            val parsedColor = runCatching { Color(AndroidColor.parseColor(hex.trim())) }
+                                            val parsedColor = runCatching { Color(hex.trim().toColorInt()) }
                                                 .getOrDefault(GunmetalSurface)
                                             Box(
                                                 modifier = Modifier
@@ -608,7 +608,7 @@ private fun LutProfileCard(
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     lut.paletteHexCsv.split(",").take(5).forEach { hex ->
-                        val c = runCatching { Color(AndroidColor.parseColor(hex.trim())) }.getOrDefault(CinemaAmber)
+                        val c = runCatching { Color(hex.trim().toColorInt()) }.getOrDefault(CinemaAmber)
                         Box(
                             modifier = Modifier
                                 .size(11.dp)

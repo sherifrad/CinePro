@@ -37,3 +37,7 @@
 - `REVIEW_S4`: Independent reviewer (`fe23042e-70d6-4425-8aa6-1e60ddb114a9`, same-family, read-only) verdict=CHANGES_REQUESTED (1 Hard Blocker: `CONTROL_EXTENDED_SCENE_MODE_BOKEH_STILL_CAPTURE` conflict with `ExtensionMode.BOKEH`; 4 Deferred Shortcuts).
 - `FIX_S4`: Fixed Hard Blocker + `AtomicBoolean` re-probe callback + stale `activeExtMode` clear + skipping `applyManualControls` on extension-bound cameras. Fix not sent for a second review round.
 - `PHASE_4_S4`: `./gradlew testDebugUnitTest assembleDebug lintDebug --no-daemon` passed (27s, exit 0, **24/24 tests**, **0 `UnusedResources`**, total lint warnings 69 -> 47). Installed on Honor 400 (`PID 27281`).
+
+## Sprint 5 Records
+- `PHASE_2_S5`: Added deterministic 4x5 ColorMatrix pixel baking (`LutColorEngine.bakeColorMatrixToBitmap` + `bakeLutIntoImageUri`), wired JPEG-only LUT baking into `CameraViewModel` (RAW `.dng` stays untouched), moved `statusToast` to top-center above bottom sheets, and migrated `parseColor`/`createScaledBitmap` to KTX extensions.
+- `PHASE_4_S5`: `./gradlew testDebugUnitTest assembleDebug lintDebug --no-daemon` passed (23s, exit 0, **27/27 tests**, lint warnings 47 -> 44, `UnusedResources: 0`, `UseKtx: 1`). Device install skipped (`adb: no devices/emulators found`).

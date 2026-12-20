@@ -2,10 +2,12 @@ package com.example.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import androidx.core.graphics.scale
 import com.example.data.local.LutProfileEntity
 import com.example.security.InputSanitizer
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +62,7 @@ class LutColorEngine(private val context: Context) {
                     )
                 } else {
                     retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { raw ->
-                        val scaled = Bitmap.createScaledBitmap(raw, 160, 90, true)
+                        val scaled = raw.scale(160, 90)
                         if (scaled != raw) raw.recycle()
                         scaled
                     }
@@ -340,6 +342,33 @@ class LutColorEngine(private val context: Context) {
             } ?: throw IllegalStateException("Unable to open destination file for .cube export.")
         }
 
+    /**
+     * Bakes the active ColorMatrix LUT into the saved JPEG at the target URI while leaving
+     * any companion RAW .dng untouched. Returns true if the JPEG was successfully graded.
+     */
+    suspend fun bakeLutIntoImageUri(
+        imageUri: Uri,
+        colorMatrixCsv: String,
+        intensity: Float
+    ): Boolean = withContext(Dispatchers.Default) {
+        if (intensity <= 0.02f) return@withContext false
+        val matrixValues = parseColorMatrix(colorMatrixCsv, intensity)
+        val source = context.contentResolver.openInputStream(imageUri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        } ?: return@withContext false
+
+        val graded = bakeColorMatrixToBitmap(source, matrixValues)
+        try {
+            val wrote = context.contentResolver.openOutputStream(imageUri, "wt")?.use { out ->
+                graded.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            } ?: false
+            wrote
+        } finally {
+            if (graded !== source && !graded.isRecycled) graded.recycle()
+            if (!source.isRecycled) source.recycle()
+        }
+    }
+
     fun deleteConfinedCubeFile(cubeFilePath: String?) {
         val candidate = cubeFilePath?.takeIf { it.isNotBlank() }?.let { File(it) } ?: return
         if (InputSanitizer.isFileConfinedInDir(candidate, lutsDirectory()) && candidate.exists()) {
@@ -478,6 +507,30 @@ class LutColorEngine(private val context: Context) {
             return FloatArray(20) { i ->
                 identity[i] + (parsed[i] - identity[i]) * t
             }
+        }
+
+        fun bakeColorMatrixToBitmap(source: Bitmap, matrixValues: FloatArray): Bitmap {
+            if (matrixValues.size != 20) return source
+            val w = source.width
+            val h = source.height
+            val pixels = IntArray(w * h)
+            source.getPixels(pixels, 0, w, 0, 0, w, h)
+            for (i in pixels.indices) {
+                val px = pixels[i]
+                val a = (px ushr 24) and 0xFF
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+
+                val nr = (matrixValues[0] * r + matrixValues[1] * g + matrixValues[2] * b + matrixValues[3] * a + matrixValues[4]).toInt().coerceIn(0, 255)
+                val ng = (matrixValues[5] * r + matrixValues[6] * g + matrixValues[7] * b + matrixValues[8] * a + matrixValues[9]).toInt().coerceIn(0, 255)
+                val nb = (matrixValues[10] * r + matrixValues[11] * g + matrixValues[12] * b + matrixValues[13] * a + matrixValues[14]).toInt().coerceIn(0, 255)
+                val na = (matrixValues[15] * r + matrixValues[16] * g + matrixValues[17] * b + matrixValues[18] * a + matrixValues[19]).toInt().coerceIn(0, 255)
+                pixels[i] = (na shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+            val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            output.setPixels(pixels, 0, w, 0, 0, w, h)
+            return output
         }
 
         fun parseCurvePoints(csv: String): List<Float> {

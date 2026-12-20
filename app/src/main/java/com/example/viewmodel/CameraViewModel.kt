@@ -26,9 +26,11 @@ import com.example.data.model.ReelPresets
 import com.example.data.model.SafeZoneType
 import com.example.data.model.formatShutterSpeed
 import com.example.data.repository.StudioRepository
+import androidx.core.net.toUri
 import com.example.engine.AudioMonitorEngine
 import com.example.engine.CameraEngine
 import com.example.engine.HorizonSensorEngine
+import com.example.engine.LutColorEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,7 +73,8 @@ class CameraViewModel(
     private val repository: StudioRepository,
     val cameraEngine: CameraEngine,
     val audioMonitorEngine: AudioMonitorEngine,
-    val horizonSensorEngine: HorizonSensorEngine
+    val horizonSensorEngine: HorizonSensorEngine,
+    private val lutColorEngine: LutColorEngine? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CameraUiState())
@@ -503,6 +506,20 @@ class CameraViewModel(
                 supportsRaw = state.hardwareCapabilities.supportsRawDng,
                 onCaptured = { result ->
                     viewModelScope.launch {
+                        val activeLut = lutProfiles.value.firstOrNull { it.id == state.activeLutId }
+                        val baked = if (activeLut != null && lutColorEngine != null &&
+                            state.lutIntensity > 0.02f && result.mimeType == "image/jpeg"
+                        ) {
+                            runCatching {
+                                lutColorEngine.bakeLutIntoImageUri(
+                                    imageUri = result.mediaUri.toUri(),
+                                    colorMatrixCsv = activeLut.colorMatrixCsv,
+                                    intensity = state.lutIntensity
+                                )
+                            }.getOrDefault(false)
+                        } else {
+                            false
+                        }
                         repository.recordCapturedTake(
                             MediaTakeEntity(
                                 projectId = projectId,
@@ -520,7 +537,12 @@ class CameraViewModel(
                                 audioSource = "None"
                             )
                         )
-                        val label = if (result.rawDngUri != null) "RAW DNG + JPG saved" else "Photo saved"
+                        val label = when {
+                            result.rawDngUri != null && baked -> "RAW DNG + LUT JPG saved"
+                            result.rawDngUri != null -> "RAW DNG + JPG saved"
+                            baked -> "LUT JPG saved"
+                            else -> "Photo saved"
+                        }
                         postToast("$label to $projectName")
                     }
                 },
@@ -560,11 +582,18 @@ class CameraViewModel(
         private val repository: StudioRepository,
         private val cameraEngine: CameraEngine,
         private val audioMonitorEngine: AudioMonitorEngine,
-        private val horizonSensorEngine: HorizonSensorEngine
+        private val horizonSensorEngine: HorizonSensorEngine,
+        private val lutColorEngine: LutColorEngine? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CameraViewModel(repository, cameraEngine, audioMonitorEngine, horizonSensorEngine) as T
+            return CameraViewModel(
+                repository,
+                cameraEngine,
+                audioMonitorEngine,
+                horizonSensorEngine,
+                lutColorEngine
+            ) as T
         }
     }
 }
