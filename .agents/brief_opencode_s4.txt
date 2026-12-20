@@ -1,0 +1,17 @@
+TASK: Remove the 23 UnusedResources lint warnings in CinePro+ (Android Kotlin/Compose project).
+
+CURRENT STATE:
+`./gradlew lintDebug --no-daemon` reports 23 UnusedResources warnings, all in these two files:
+1. `app/src/main/res/values/colors.xml`:
+   - `purple_200`, `purple_500`, `purple_700`, `teal_200`, `teal_700`, `black`, `white`
+2. `app/src/main/res/values/strings.xml`:
+   - `nav_camera`, `nav_color_lab`, `nav_studio`, `mode_night`, `mode_portrait`, `mode_photo`, `mode_video`, `mode_slowmo`, `pro_hud_label`, `raw_badge`, `hdr_badge`, `teleprompter_title`, `audio_rack_title`, `color_lab_title`, `studio_gallery_title`, `drive_backup_title`
+
+REQUIREMENTS:
+- First verify via grep across `app/src/` that none of those 7 colors or 16 strings are referenced anywhere in Kotlin or XML.
+- Remove ONLY the confirmed unused entries from `app/src/main/res/values/colors.xml` (keep a valid `<resources>\n</resources>` file if empty, or remove the file only if safe — keeping an empty `<resources />` XML file is safest) and `app/src/main/res/values/strings.xml` (KEEP `app_name`, `permission_camera_title`, `permission_camera_body`, `permission_grant_cta`).
+- Do NOT modify any Kotlin, Gradle, test, or other XML files.
+- Do NOT commit.
+
+REPORT:
+List every removed resource name and confirm zero dangling references found.

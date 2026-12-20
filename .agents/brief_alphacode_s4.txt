@@ -1,0 +1,11 @@
+Read-only architectural safety review for CinePro+ Sprint 4.
+Do NOT edit any files.
+
+Inspect `app/src/main/java/com/example/engine/CameraEngine.kt` and `gradle/libs.versions.toml` (CameraX 1.5.0).
+We want to add `androidx.camera:camera-extensions:1.5.0` and integrate `ExtensionsManager` to support vendor `NIGHT`, `BOKEH`, and `HDR` extension modes on Android devices (specifically HONOR 400 DNY-NX9, Android 17).
+
+Return a concise, concrete checklist (max 10 bullet points) covering:
+1. Exact `ExtensionsManager.getInstanceAsync` + `isExtensionAvailable` + `getExtensionEnabledCameraSelector` constraints with CameraX 1.5.0.
+2. Compatibility hazards when binding an extension selector together with `ImageAnalysis` and `ImageCapture.OUTPUT_FORMAT_RAW_JPEG`.
+3. Why `ExtensionsManager` must be cached or queried cleanly without blocking the main thread or causing preview flicker.
+4. Recommended `CameraHardwareCapabilities` field(s) to surface supported extensions in the UI.

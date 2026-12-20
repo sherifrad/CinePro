@@ -129,6 +129,7 @@ data class CameraHardwareCapabilities(
     val maxResLabel: String? = null,
     val supportsLogicalMultiCam: Boolean = false,
     val supportsBokehSceneMode: Boolean = false,
+    val supportedExtensions: List<String> = emptyList(),
     val isoRange: IntRange = 50..3200,
     val shutterNsRange: LongRange = 125_000L..1_000_000_000L, // 1/8000s to 1s
     val minFocusDistance: Float = 10f,

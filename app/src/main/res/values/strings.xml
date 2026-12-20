@@ -1,22 +1,6 @@
 <resources>
     <string name="app_name">CineReel Pro</string>
-    <string name="nav_camera">Camera</string>
-    <string name="nav_color_lab">Color Lab</string>
-    <string name="nav_studio">Projects</string>
     <string name="permission_camera_title">Camera &amp; Microphone Access</string>
     <string name="permission_camera_body">CineReel Pro needs camera and microphone access for RAW DNG capture, 4K HDR video, live focus peaking, and external mic audio waveform monitoring.</string>
     <string name="permission_grant_cta">Enable Camera Studio</string>
-    <string name="mode_night">NIGHT</string>
-    <string name="mode_portrait">PORTRAIT</string>
-    <string name="mode_photo">PHOTO</string>
-    <string name="mode_video">VIDEO</string>
-    <string name="mode_slowmo">SLOW-MO</string>
-    <string name="pro_hud_label">PRO</string>
-    <string name="raw_badge">RAW+JPG</string>
-    <string name="hdr_badge">HDR10</string>
-    <string name="teleprompter_title">Teleprompter</string>
-    <string name="audio_rack_title">Audio Monitor &amp; Mic Routing</string>
-    <string name="color_lab_title">Color Lab &amp; LUT Extractor</string>
-    <string name="studio_gallery_title">Studio Projects</string>
-    <string name="drive_backup_title">Google Drive Auto-Backup</string>
 </resources>

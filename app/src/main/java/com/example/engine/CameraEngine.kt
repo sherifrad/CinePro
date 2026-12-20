@@ -36,6 +36,8 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -90,6 +92,8 @@ class CameraEngine(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var extensionsManager: ExtensionsManager? = null
+    private val extensionsLoading = AtomicBoolean(false)
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
@@ -209,11 +213,51 @@ class CameraEngine(private val context: Context) {
                 cameraProvider = provider
                 val selector = buildPreferredSelector(provider, lensFacing)
 
+                if (extensionsManager == null && extensionsLoading.compareAndSet(false, true)) {
+                    val extFuture = runCatching { ExtensionsManager.getInstanceAsync(context, provider) }.getOrNull()
+                    if (extFuture != null) {
+                        extFuture.addListener({
+                            extensionsLoading.set(false)
+                            val mgr = runCatching { extFuture.get() }.getOrNull()
+                            extensionsManager = mgr
+                            if (mgr != null) {
+                                val resolvedExts = probeSupportedExtensions(mgr, selector)
+                                val refreshedInfo = provider.availableCameraInfos.firstOrNull { camInfo ->
+                                    selector.filter(listOf(camInfo)).isNotEmpty()
+                                }
+                                if (refreshedInfo != null) {
+                                    onCapabilitiesReady?.invoke(
+                                        inspectCapabilitiesFromInfo(refreshedInfo, lensFacing, resolvedExts)
+                                    )
+                                }
+                            }
+                        }, mainExecutor)
+                    } else {
+                        extensionsLoading.set(false)
+                    }
+                }
+
+                val supportedExts = probeSupportedExtensions(extensionsManager, selector)
+                val requestedExtMode = if (!mode.isVideo) {
+                    resolveExtensionMode(mode, rawEnabled, supportedExts)
+                } else {
+                    ExtensionMode.NONE
+                }
+                val extSelectorResult = if (requestedExtMode != ExtensionMode.NONE && extensionsManager != null) {
+                    runCatching {
+                        extensionsManager!!.getExtensionEnabledCameraSelector(selector, requestedExtMode)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                val activeExtMode = if (extSelectorResult != null) requestedExtMode else ExtensionMode.NONE
+                val bindSelector = extSelectorResult ?: selector
+
                 val selectedCameraInfo = provider.availableCameraInfos.firstOrNull { camInfo ->
                     selector.filter(listOf(camInfo)).isNotEmpty()
                 }
-                val preBindCaps = selectedCameraInfo?.let { inspectCapabilitiesFromInfo(it, lensFacing) }
-                    ?: CameraHardwareCapabilities()
+                val preBindCaps = selectedCameraInfo?.let { inspectCapabilitiesFromInfo(it, lensFacing, supportedExts) }
+                    ?: CameraHardwareCapabilities(supportedExtensions = supportedExts)
                 onCapabilitiesReady?.invoke(preBindCaps)
 
                 val previewBuilder = Preview.Builder()
@@ -298,6 +342,7 @@ class CameraEngine(private val context: Context) {
                     }
 
                     if (mode == CaptureMode.PORTRAIT && preBindCaps.supportsBokehSceneMode &&
+                        activeExtMode == ExtensionMode.NONE &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                     ) {
                         val ext = Camera2Interop.Extender(captureBuilder)
@@ -307,7 +352,7 @@ class CameraEngine(private val context: Context) {
                         )
                     }
 
-                    if (rawEnabled && preBindCaps.supportsRawDng) {
+                    if (rawEnabled && preBindCaps.supportsRawDng && activeExtMode == ExtensionMode.NONE) {
                         runCatching {
                             captureBuilder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
                         }
@@ -316,16 +361,26 @@ class CameraEngine(private val context: Context) {
                     imageCapture = captureBuilder.build()
                     videoCapture = null
 
+                    // Per CameraX Extensions rules: drop ImageAnalysis when a vendor extension selector is active.
                     camera = try {
-                        provider.bindToLifecycle(
-                            lifecycleOwner,
-                            selector,
-                            preview,
-                            imageCapture,
-                            analyzer
-                        )
+                        if (activeExtMode != ExtensionMode.NONE) {
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                bindSelector,
+                                preview,
+                                imageCapture
+                            )
+                        } else {
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                imageCapture,
+                                analyzer
+                            )
+                        }
                     } catch (photoErr: Exception) {
-                        Log.w(TAG, "Photo bind failed with high-res/RAW combo; retrying standard JPEG: ${photoErr.message}")
+                        Log.w(TAG, "Photo bind failed (ext=$activeExtMode); retrying standard JPEG: ${photoErr.message}")
                         provider.unbindAll()
                         val fallbackCapture = ImageCapture.Builder()
                             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
@@ -343,10 +398,12 @@ class CameraEngine(private val context: Context) {
                 }
 
                 camera?.let { bound ->
-                    val caps = inspectCapabilitiesFromInfo(bound.cameraInfo, lensFacing)
+                    val caps = inspectCapabilitiesFromInfo(bound.cameraInfo, lensFacing, supportedExts)
                     onCapabilitiesReady?.invoke(caps)
                     bound.cameraControl.enableTorch(flashOption == FlashOption.TORCH)
-                    applyManualControls(manualSettings, caps)
+                    if (activeExtMode == ExtensionMode.NONE) {
+                        applyManualControls(manualSettings, caps)
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Camera bind failed", e)
@@ -448,7 +505,8 @@ class CameraEngine(private val context: Context) {
     @OptIn(ExperimentalCamera2Interop::class)
     private fun inspectCapabilitiesFromInfo(
         cameraInfo: CameraInfo,
-        lensFacing: Int
+        lensFacing: Int,
+        supportedExtensions: List<String> = emptyList()
     ): CameraHardwareCapabilities {
         val c2Info = Camera2CameraInfo.from(cameraInfo)
         val capsArray = c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
@@ -549,6 +607,7 @@ class CameraEngine(private val context: Context) {
             maxResLabel = maxResLabel,
             supportsLogicalMultiCam = supportsLogicalMultiCam,
             supportsBokehSceneMode = supportsBokehSceneMode,
+            supportedExtensions = supportedExtensions,
             isoRange = isoRange,
             shutterNsRange = shutterRange,
             minFocusDistance = minFocus.coerceAtLeast(1f),
@@ -1106,6 +1165,36 @@ class CameraEngine(private val context: Context) {
 
         internal fun shouldMaximizePhotoQuality(mode: CaptureMode, highResEnabled: Boolean): Boolean =
             mode == CaptureMode.NIGHT || mode == CaptureMode.PORTRAIT || (mode == CaptureMode.PHOTO && highResEnabled)
+
+        internal fun resolveExtensionMode(
+            mode: CaptureMode,
+            rawEnabled: Boolean,
+            supportedExtensions: List<String>
+        ): Int {
+            if (rawEnabled) return ExtensionMode.NONE
+            return when (mode) {
+                CaptureMode.NIGHT -> if ("NIGHT" in supportedExtensions) ExtensionMode.NIGHT else ExtensionMode.NONE
+                CaptureMode.PORTRAIT -> if ("BOKEH" in supportedExtensions) ExtensionMode.BOKEH else ExtensionMode.NONE
+                else -> ExtensionMode.NONE
+            }
+        }
+
+        private fun probeSupportedExtensions(
+            manager: ExtensionsManager?,
+            selector: CameraSelector
+        ): List<String> {
+            val mgr = manager ?: return emptyList()
+            val candidates = listOf(
+                "NIGHT" to ExtensionMode.NIGHT,
+                "BOKEH" to ExtensionMode.BOKEH,
+                "HDR" to ExtensionMode.HDR,
+                "AUTO" to ExtensionMode.AUTO
+            )
+            return candidates.mapNotNull { (label, mode) ->
+                val available = runCatching { mgr.isExtensionAvailable(selector, mode) }.getOrDefault(false)
+                if (available) label else null
+            }
+        }
 
         internal fun buildLensPills(minZoom: Float, maxZoom: Float, isBack: Boolean): List<Float> = buildList {
             if (minZoom <= 0.75f && isBack) add(0.6f)

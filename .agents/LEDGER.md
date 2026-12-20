@@ -28,3 +28,12 @@
 - `REVIEW`: author=99d8fefb-0605-4d17-b8b6-eec5f8c59b44 reviewer=325e02cf-3193-4d5c-b614-083d052746c8 independence=same-family verdict=CHANGES_REQUESTED (1 Hard Blocker: `needsCompatiblePreview` rebind during active recording; 3 Deferred Shortcuts: non-atomic toggle, dual TalkBack switch target, photo bind fallback).
 - `FIX_S2`: Orchestrator applied all 4 fixes (recording-safe `LaunchedEffect`, atomic `StudioPreferences.toggleHighResPhoto()`, `Modifier.toggleable(Role.Switch)`, photo `bindToLifecycle` fallback). Fix was not sent for a second review round.
 - `PHASE_4_S2`: `./gradlew testDebugUnitTest assembleDebug --no-daemon` passed (15s, exit 0, 22/22 tests passed).
+
+## Sprint 4 Records (Multi-Vendor)
+- `PHASE_1_S4`: Wrote `.agents/SPEC_SPRINT_4.md` (`ORACLE-S4-01`..`ORACLE-S4-05`).
+- `LANE_A_OPENCODE`: `opencode/deepseek-v4.1-flash-free` (`task-365`, 47s, $0) removed 23 unused resources (`colors.xml`: 7, `strings.xml`: 16) with zero dangling references.
+- `LANE_B_ALPHACODE`: `alphacode` read-only (`task-366`, 1m 28s) delivered 10-point CameraX 1.5.0 `ExtensionsManager` safety checklist (drop `ImageAnalysis`, disable `OUTPUT_FORMAT_RAW_JPEG`, cache manager, expose capability fields).
+- `LANE_C_BUILD`: Orchestrator integrated `androidx.camera:camera-extensions:1.5.0`, `CameraHardwareCapabilities.supportedExtensions`, `resolveExtensionMode`, and `Sprint4ExtensionsTest.kt`.
+- `REVIEW_S4`: Independent reviewer (`fe23042e-70d6-4425-8aa6-1e60ddb114a9`, same-family, read-only) verdict=CHANGES_REQUESTED (1 Hard Blocker: `CONTROL_EXTENDED_SCENE_MODE_BOKEH_STILL_CAPTURE` conflict with `ExtensionMode.BOKEH`; 4 Deferred Shortcuts).
+- `FIX_S4`: Fixed Hard Blocker + `AtomicBoolean` re-probe callback + stale `activeExtMode` clear + skipping `applyManualControls` on extension-bound cameras. Fix not sent for a second review round.
+- `PHASE_4_S4`: `./gradlew testDebugUnitTest assembleDebug lintDebug --no-daemon` passed (27s, exit 0, **24/24 tests**, **0 `UnusedResources`**, total lint warnings 69 -> 47). Installed on Honor 400 (`PID 27281`).

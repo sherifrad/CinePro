@@ -213,11 +213,16 @@ fun ReelPresetsAndHdrSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = CoolTitanium
                     )
-                    if (capabilities.maxResLabel != null || capabilities.supportsLogicalMultiCam || capabilities.supportsBokehSceneMode) {
+                    if (capabilities.maxResLabel != null || capabilities.supportsLogicalMultiCam ||
+                        capabilities.supportsBokehSceneMode || capabilities.supportedExtensions.isNotEmpty()
+                    ) {
                         val extras = buildList {
                             capabilities.maxResLabel?.let { add(it) }
                             if (capabilities.supportsLogicalMultiCam) add("Logical Multi-Cam")
                             if (capabilities.supportsBokehSceneMode) add("Hardware Bokeh")
+                            if (capabilities.supportedExtensions.isNotEmpty()) {
+                                add("Ext: ${capabilities.supportedExtensions.joinToString("/")}")
+                            }
                         }.joinToString(" • ")
                         Text(
                             text = extras,
