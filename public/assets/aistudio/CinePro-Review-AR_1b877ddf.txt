@@ -1,0 +1,316 @@
+مراجعة كود CinePro (CineReel Pro)
+التاريخ: 2026-12-20
+الطريقة: قراءة كل الملفات (50 ملف Kotlin/XML/gradle، حوالي 9700 سطر) سطر بسطر.
+ملاحظة أمانة: مفيش build اتنفذ هنا (مش هي بيئة Android Studio بتاعتك)، فالتصليحات
+المرفقة اتراجعت بالعين مش بالكومبايلر. شغل الـ gradle عندك هو اللي هيقول الكلمة الأخيرة.
+
+════════════════════════════════════════════
+٠. الخلاصة في ٦ سطور
+════════════════════════════════════════════
+• 4 حاجات بتمنع أي حد يعمل clone ويعمل build (أولها الـ keystore).
+• 11 باج حقيقي كل واحد فيهم بيخرّب فيتشر كامل (RAW، الميكروفون، الدفع للدرايف، الحذف...).
+• 3 فيتشرز معلنة في وصف التطبيق ومش موجودة في الكود أصلاً (LUT، استخراج LUT، بيانات السنسور).
+• التصميم ممتاز والتنظيم نضيف (Repository/Engine/ViewModel) — المشكلة في التفاصيل التنفيذية.
+• 12 ملف اتصححوا فعلياً في الباتش المرفق.
+• الباقي خطة واضحة تحت، كل نقطة معاها الكود.
+
+════════════════════════════════════════════
+١. حاجات بتمنع الـ build (P0 — ابدأ من هنا)
+════════════════════════════════════════════
+١.١ الـ keystores مش موجودة في الريبو
+    app/build.gradle.kts بيقول:
+      storeFile = file("${rootDir}/my-upload-key.jks")   // release
+      storeFile = file("${rootDir}/debug.keystore")      // debug
+    والـ .gitignore بيستثني debug.keystore. النتيجة: أي حد يعمل clone →
+    task اسمه validateSigningDebug / validateSigningRelease يفشل قبل ما سطر واحد يتكومبايل،
+    ورسالة الخطأ مش واضحة خالص ("Keystore file not found").
+    الحل: scripts/setup-keystores.sh (مرفق) + جعل إعداد الـ release مشروط بوجود الملف.
+    تنفيذ:  bash scripts/setup-keystores.sh
+
+١.٢ إصدارات مش متوافقة مع بعضها
+    Kotlin 2.4.21 و AGP 9.1.1 (جداد) مع composeBom = "2024.09.00" (قديم جداً).
+    الـ Compose Compiler اللي جاي مع Kotlin 2.4 بيفترض Compose Runtime أحدث من 1.7.
+    ده بيطلعلك warnings وقت الـ build وبيقع runtime في بعض الحالات.
+    الحل: ارفع الـ BOM لآخر إصدار متوافق مع الـ Kotlin اللي عندك.
+
+١.٣ compileSdk 36 minorApiLevel 1
+    محتاج SDK 36 مثبت في Android Studio. لو مش مثبت، الـ build بيقف على
+    "Failed to find target with hash string android-36". نزّله من SDK Manager.
+
+١.٤ applicationId = "com.aistudio.cinereelpro.vxqktm"
+    ده ID بيئة التوليد. لو هتنشر على Google Play لازم تغيّره لـ ID بتاعك
+    (مثلاً com.sherifrad.cinepro) — وتغيّره قبل أول نشر، مش بعده.
+
+════════════════════════════════════════════
+٢. باجات بتكسر فيتشر معين (P1)
+════════════════════════════════════════════
+
+٢.١ 【أخطر واحد】صور RAW/DNG مقلوبة — CameraEngine.capturePhoto
+    الكود كان:
+        capture.takePicture(rawOptions, jpegOptions, mainExecutor, callback)
+    والـ signature الحقيقي في CameraX:
+        takePicture(jpegOutputOptions, rawOutputOptions, executor, callback)
+    يعني الباراميتر الأول هو الـ JPEG. إنت بتبعت الـ RAW الأول → بايتات الـ JPEG بتتكتب
+    في مدخل MediaStore اللي عامل له MIME "image/x-adobe-dng"، والعكس.
+    النتيجة على الجهاز: ملف .dng مش بيفتح في أي برنامج، وملف .jpg جوّاه DNG.
+    كمان مشكلة تانية في نفس البلوك: لو واحد من الاتنين فشل، completedCount مبينفعش
+    يوصل 2 → الكول باك ما بيتنادى أبداً → الزرار بيفضل "معلّق" والصور مش بتتحفظ في المشروع.
+    التصليح (مطبّق): ترتيب صح + تتبع delivered + مؤقت 2.5 ثانية يضمن إن الشاتر ما يعلّقش.
+
+٢.٢ الميكروفون بيتخانق مع الفيديو — AudioMonitorEngine.pauseForVideoRecording
+    قبل التسجيل بينادي monitorJob?.cancel() بس. إلغاء الكوروتين مش بيفتح الـ AudioRecord:
+    الثريد واقف جوّه read() البلوكينج، والهاردوير لسه محجوز. بعدها CameraX بيفتح
+    withAudioEnabled() على نفس المدخل → نتيجة معروفة: فيديو من غير صوت أو
+    IllegalStateException.
+    التصليح (مطبّق): runCatching { audioRecord?.stop() } بشكل متزامن قبل التسجيل،
+    + حماية في finally إن الـ handle ميتلخبطش مع نسخة جديدة.
+
+٢.٣ White Balance اليدوي بيسيب وش أحمر/أخضر للأبد — applyManualControls
+    Camera2CameraControl.setCaptureRequestOptions() بتعمل merge مع اللي قبلها، مش replace.
+    لما بتشغّل manual WB بتحدد COLOR_CORRECTION_MODE = TRANSFORM_MATRIX.
+    لما ترجع AUTO إنت بتحدد AWB_MODE = AUTO بس، وبتسيب TRANSFORM_MATRIX والـ gains القديمة
+    مطبّقة في كل فريم. يعني بعد ما تجرب WB يدوي مرة، الصورة بتفضل مصبوغة.
+    نفس الحكاية مع SENSOR_SENSITIVITY/EXPOSURE_TIME.
+    التصليح (مطبّق): clearCaptureRequestOptions() قبل أي set في كل استدعاء.
+
+٢.٤ الـ Timer بيصور مرتين
+    onPrimaryCaptureClick: الشرط timerSeconds > 0 && countdownRemaining == 0.
+    لو المستخدم دوس تاني أثناء العد (countdownRemaining = 3) الشرط false → بيروح
+    على executeCaptureNow فوراً → صورة زيادة وكمان العداد لسه شغال وبيصور تالت.
+    التصليح (مطبّق): Job للعد + الضغطة التانية تلغي العداد بدل ما تصور.
+
+٢.٥ الويف فورم بتاعة الصوت واقفة على -60 أثناء التسجيل
+    feedRecordingAmplitude بتعامل amplitudeLinear كأنها 0..1 linear:
+        clamped = (amplitudeLinear * gain).coerceIn(1e-4, 1.0)
+        dbFs = 20*log10(clamped)
+    بس AudioStats.getAudioAmplitude() في CameraX بترجع dBFS (يعني <= 0 أصلاً).
+    أي قيمة سالبة بتتحشر في 1e-4 → -80dB → تتقص على -60. الشاشة بتفضل ميتة.
+    التصليح (مطبّق): بنكتشف الوحدة وبنعالج الاتنين.
+
+٢.٦ الرفع لجوجل درايف بيرجع 400 دايماً — DriveApiService/DriveUploadWorker
+    الكود كان بيستخدم Retrofit @Multipart و @Part("metadata")، فبيتبني:
+        Content-Type: multipart/form-data
+        Content-Disposition: form-data; name="metadata"
+    Drive مش بيقبل كده. هو عايز multipart/related، والجزء الأول (JSON) لازم يكون
+    من غير اسم (un-named)، ومفيش name attribute. النتيجة:
+        HTTP 400 "Invalid multipart request with 0 mime parts"
+    يعني فيتشر الباك أب كله مش بيشتغل ولا مرة، ومفيش رسالة واضحة للمستخدم.
+    التصليح (مطبّق): بناء الـ multipart/related بالإيد مع streaming و contentLength
+    محسوب صح، عشان كمان شريط التقدم يبقى حقيقي.
+
+٢.٧ التوكن بيموت بعد ساعة ومفيش refresh
+    AuthorizationRequest بترجع access token عمره ~60 دقيقة. مفيش refresh logic خالص.
+    بعد أول ساعة كل الرفعات هتقع 401 "session expired" والمستخدم لازم يدوس Authorize
+    كل مرة. الحل الصح: Google Identity Services بتعمل silent re-auth —
+    ندي أولوية: لو الـ worker لقى 401، يعمل authorize() تاني بصمت (بدون UI) ويكمل.
+    مش مطبّق في الباتش (محتاج تجربة على جهاز فيه Play Services)، بس دي الطريقة.
+
+٢.٨ أي ترقية لقاعدة البيانات بتمسح كل شغل المستخدم
+    StudioDatabase: .fallbackToDestructiveMigration(true)
+    أول ما ترفع version من 1 لـ 2 (وهي هتحصل، إنت في v1) كل المشاريع والـ LUTs
+    والسكريبتات بتتمسح. الحل: اكتب Migration حقيقية، أو احفظ exportSchema = true
+    وخلي الاختبارات تكشف الفرق.
+
+٢.٩ الحذف مش بيمسح أي حاجة من التخزين
+    StudioRepository.deleteTake كانت بتمسح الصف من Room بس. الـ JPEG والـ DNG والفيديو
+    بيفضلوا في الـ MediaStore للأبد. تطبيق كاميرا = جيجابايتات ضايعة.
+    التصليح (مطبّق): contentResolver.delete() على mediaStoreUri و rawDngUri كمان.
+
+٢.١٠ التليمبرومبتر بيطفي نفسه أول ما تشغّله
+    في FloatingTeleprompterOverlay: لو scrollState.maxValue == 0 بينتظر 64ms مرة واحدة.
+    مع سكريبت طويل، الـ layout بياخد أكتر من كده → maxValue لسه 0 → الـ while مش بيشتغل
+    → onToggleScroll() بتتنادى فوراً → isScrolling = false. الزرار بيرجع pause لوحده.
+    التصليح (مطبّق): استنى لحد 1.5 ثانية على دفعات.
+
+٢.١١ الـ Histogram مش متوازن
+        maxBin = max(luma.max, r.max)  ← رقم واحد لكل القنوات
+    التطبيع بقى على أساس قناة واحدة، فلو عندك highlight أبيض قوي في الـ luma،
+    منحنيات R/G/B بتتهرش لتحت وبتبان زي خط نايم.
+    الحل: كل قناة تتطبع على max بتاعها (أو على max الـ RGB مع بعض والـ luma لوحده).
+
+٢.١٢ Android 7 / 8 / 9 بيكراش عند الحفظ
+    minSdk = 24، لكن الكود بيحدد RELATIVE_PATH بس من Q (29) وفوق، ومفيش
+    WRITE_EXTERNAL_STORAGE في المانيفست ولا في طلب الأذونات.
+    على 24-28: insert في MediaStore من غير الإذن دي → SecurityException.
+    التصليح (مطبّق): إذن بـ maxSdkVersion="28" + ضفته لقائمة الطلب وقت التشغيل.
+
+٢.١٣ أسماء المشاريع بالعربي بتتحول لـ "______"
+        INVALID_PATH_CHARS = Regex("[^A-Za-z0-9 _\\-]")
+    كل حرف مش لاتيني بيتبدل underscore. مشروع اسمه "ريل الشارع" → "______".
+    التصليح (مطبّق): \p{L}\p{N} بدل A-Za-z0-9.
+
+٢.١٤ إعدادات الكاميرا بتتبعت مرتين لكل حركة
+        _uiState.update { state ->
+            val updated = transform(state.manualSettings)
+            cameraEngine.applyManualControls(updated, ...)   ← side effect جوّه update
+            ...
+        }
+    MutableStateFlow.update ممكن تعيد تشغيل الـ lambda أكتر من مرة تحت التزامن (CAS retry).
+    يعني كل ما تحرك سلايدر، ممكن يتبعت CaptureRequest مرتين. نفس الحكاية في
+    toggleProHud و cycleFlashOption.
+    التصليح (مطبّق): احسب برّه الـ update وبعدين طبّق.
+
+٢.١٥ فيديو ضايع لما التسجيل يقف بخطأ
+    Finalize لو فيه hasError بتطلع رسالة وخلاص، مع إن الملف موجود وسليم في حالات كتير
+    (المصدر اتقفل، حد أقصى للمدة، الذاكرة). المستخدم بيخسر كليب كامل.
+    التصليح (مطبّق): بنحفظ لو الـ URI موجود والمدة > 0.5 ثانية.
+
+════════════════════════════════════════════
+٣. فيتشرز معلنة في الوصف ومش موجودة فعلياً
+════════════════════════════════════════════
+٣.١ "On-device 3D LUT" — الـ LUT عمره ما بيوصل للصورة
+    اللي بيحصل فعلياً:
+      • في الكاميرا: Brush.verticalGradient فيه 3 ألوان من الـ palette، alpha أقصى 0.28.
+        ده مجرد طبقة تلوين فوق البريفيو — مش LUT، ومش بيتسجل في أي صورة أو فيديو.
+      • في Color Lab: ColorFilter.colorMatrix على صورة معاينة ثابتة بس.
+      • الصور والفيديوهات الناتجة: مفيش أي لون مطبّق. الاسم بيتخزن في الـ DB كـ metadata وخلاص.
+    يعني الفيتشر اللي هو أهم ميزة في التطبيق، شكله موجود ونتيجته مش موجودة.
+    الحل (لو عايزه بجد): RenderEffect/AGSL Shader على الـ PreviewView + نفس الـ shader
+    على Bitmap قبل الحفظ، وللفيديو عبر MediaCodec/OpenGL. شغل متوسط، بس هو الفرق
+    بين تطبيق "شكله برو" وتطبيق "برو".
+
+٣.٢ "Extract LUT from reference video" — مش LUT خالص
+    extractLutFromReferenceVideo بياخد 6 فريمات 160x90، ويطلع منهم:
+      rGain/gGain/bGain + contrast + gamma + lift  → مصفوفة 20 رقم
+    وبعدين writeCube3DLut بيعمل ملف 17³ من نفس المعادلة دي.
+    النتيجة: LUT قطري (diagonal) — يعني بيعدّل كل قناة لوحدها، ومش بيعمل أي
+    cross-channel mixing. أي LUT سينمائي حقيقي (teal&orange، Kodak) هو بالضبط
+    العكس: بيربط القنوات ببعض. عملياً اللي بيطلع "فلاتر مشبعة/فاتحة"، مش "grade".
+    كمان sampleDiag في importCubeLut بتقرأ القطر بس (i,i,i) — يعني حتى لما تستورد
+    .cube حقيقي، بتاخد 3 نقط منه وتضيّع باقي الـ 4913.
+    الحل الصح: خزّن الـ cube كامل (FloatArray) وطبّقه بـ texture 3D في shader،
+    أو على الأقل استخدم trilinear interpolation على 33³ في الكود.
+
+٣.٣ بيانات السنسور مكتوبة بالإيد
+        val isHonor400 = modelName.contains("HONOR") || modelName.contains("400")
+        isHonor400 -> "200MP 1/1.4\" f/1.9 OIS"
+        supports4kVideo = true
+    المشاكل:
+      • contains("400") هيمسك أي جهاز فيه 400 في اسمه (SM-A400F، Redmi 400...).
+      • contains("HONOR") هيمسك كل هواتف هونر، مش 400 بس.
+      • "200MP f/1.9" أرقام ثابتة، مش مقروءة من CameraCharacteristics.
+      • supports4kVideo = true دايماً، حتى على جهاز بيصور 1080p بس.
+    المستخدم بيشوف شاشة معلومات هاردوير كلها كلام مش حقيقي. الحل: اقرأ من
+    SCALER_STREAM_CONFIGURATION_MAP (أكبر مقاس) و LENS_INFO_AVAILABLE_APERTURES
+    و SENSOR_INFO_PHYSICAL_SIZE، وسيب الباقي "—" لو الجهاز مش بيقول.
+
+════════════════════════════════════════════
+٤. أوبتيميزيشن لكل فيتشر
+════════════════════════════════════════════
+
+▸ الكاميرا / البريفيو
+  1. الـ ImageAnalysis مربوط في كل الأوضاع (صور وفيديو) حتى لو مفيش overlay شغال.
+     في وضع 4K60 + HDR10 ده بياخد stream إضافي من الـ pipeline وممكن يخلي الـ bind
+     يفشل على أجهزة متوسطة. اربطه بس لما يكون فيه histogram/peaking/zebra شغال
+     (unbind + rebind عند التغيير)، أو استخدم setAnalyzer(null) وقت عدم الحاجة.
+  2. recordingDurationMs جوّه CameraUiState، والـ Status events بتيجي ~30 مرة/ثانية،
+     و CameraScreen بتجمع uiState كله في الـ root → إعادة رسم الشاشة كلها 30 مرة في
+     الثانية أثناء التسجيل. انقلها لـ StateFlow لوحدها واقرأها في composable صغير
+     جوّه زرار التسجيل (زي ما عملت في histogram/audio).
+  3. shatterFlashPulse كمان في الـ root → إعادة رسم كاملة مرتين لكل صورة.
+  4. findBestFpsRange بيرجع maxByOrNull { it.upper } لو ملقاش الهدف — يعني ممكن
+     تطلب 30 وتاخد 15 أو العكس. الأفضل: closest match على abs(lower-desired)+abs(upper-desired).
+  5. analyzer بيعمل edgeScratch.copyOf + 4 Lists جديدة كل فريم (10 مرات/ث) — عكس
+     اللي مكتوب في الكومنت. استخدم FloatArray قابل لإعادة الاستخدام + count،
+     واعمل snapshot بس لما القيم تتغيّر فعلاً.
+  6. previewView يتعمل مرة واحدة في remember — تمام، بس لو ناوي transitions بين
+     الشاشات، الـ AndroidView ممكن يحاول يعلّق نفس الـ View في مكانين. مش مشكلة دلوقتي.
+
+▸ الأوضاع (Photo/Video/Slow-mo/HDR)
+  • كل تغيير في lensFacing/mode/preset/hdr/raw بيعمل unbindAll + bind جديد =
+    فلاش أسود ~300-500ms. الـ lens switch محتاج rebind فعلاً، لكن تغيير الـ HDR
+    أو الـ raw مش محتاج. افصل: rebind فقط لما تتغير use case فعلاً.
+  • SLOW-MO: بتبعت FPS range 60 وتسميه Slow-mo، بس مفيش أي معالجة slow motion
+    (لا time-stretch ولا تصدير 120/240). الملف بيطلع 60fps عادي.
+  • NIGHT: CAPTURE_MODE_MAXIMIZE_QUALITY ده أقصى حاجة بتعملها. من غير multi-frame
+    merge مفيش Night mode حقيقي. ده أهم فرق بينك وبين GCam.
+
+▸ PRO HUD / Overlays
+  • 583 سطر في composable واحد. قسّمه: shutter/iso/focus/wb كـ leaf composables
+    كل واحد بيقرأ الـ StateFlow بتاعه. دلوقتي أي تغيير في أي باراميتر بيعيد رسم الهود كله.
+  • زرار الزوم 4 أزرار ثابتة (0.6/1/2/4) — مفيش pinch. ده أهم نقص UX في تطبيق كاميرا.
+    الحل: Modifier.pointerInput { detectTransformGestures { _, _, zoom, _ -> ... } }
+    + setZoomRatio مع تمويه (أو على الأقل throttle 60ms).
+
+▸ التليمبرومبتر
+  • السرعة: pxPerTick = wpm/45، يعني 3px كل 32ms ثابت مهما كان حجم الخط.
+    الـ "WPM" رقم تجميلي. الحل الصح: احسب من ارتفاع السطر الفعلي
+    (fontSize * lineHeight * density) وتساوى: سرعة البكسل = wpm * pxPerLine / 60.
+  • مفيش scroll سلس: scrollTo كل 32ms بيعمل frames مفاجئة. استخدم
+    Animatable/animateScrollBy أو LaunchedEffect + withFrameNanos.
+  • مفيش مرآة فعلية (isMirrored بيقرأ بس مش بيتطبق على النص؟) — راجع graphicsLayer { scaleX = -1f }.
+
+▸ الصوت
+  • AudioRecord بيفضل شغال طول ما إنت في شاشة الكاميرا، حتى لو الشاشة مقفولة
+    والـ app في الخلفية على أجهزة بتسمح. اربطه بـ Lifecycle (pause/resume).
+  • clipping عند -1.2dBFS عدواني جداً — أي كلام عادي بيولّع الأحمر. خليه -0.3
+    أو اعمل peak hold.
+  • إنشاء ArrayList جديدة كل 50ms في pushAudioReading — استخدم FloatArray + copyOf
+    أو snapshot بس لما القيمة تتغير بشكل ملحوظ.
+
+▸ المكتبة (StudioGalleryScreen / 991 سطر)
+  • مفيش thumbnails مصغّرة — Coil بيحمّل الصور/Frames الأصلية. لفيديوهات 4K ده
+    بياكل الذاكرة. استخدم videoFrameMillis + size() في Coil.
+  • مفيش pagination — كل الـ takes بتتحمّل مرة واحدة. Paging 3 أو حد أقصى.
+
+▸ الباك أب
+  • الـ worker مش بيعمل setForeground()، فرفع فيديو 4K على شبكة بطيئة هيتم قتله
+    بعد ~10 دقايق. استخدم setForeground() + progress notification.
+  • progressScope = CoroutineScope(Dispatchers.IO) جوّه الـ worker، مش بيتقفل —
+    كل instance بتسيب scope. استخدم scope الـ worker نفسه.
+  • الرفع بالتسلسل واحد واحد. ارفع 2-3 بالتوازي مع حد أقصى للكونكورنسي.
+
+▸ الأداء العام / حجم التطبيق
+  • material-icons-extended لوحده بيضيف ~8-12MB ويبطّأ الـ build كتير. إنت مستخدم
+    حوالي 25 أيقونة. استخرج الـ vector اللي محتاجه أو استخدم icons-core بس.
+  • isMinifyEnabled = false + isShrinkResources مش موجودة → الـ release APK ضخم
+    ومفيهوش أي obfuscation. فعّل R8 (ومعاه proguard-rules لـ Moshi/Room/Retrofit).
+  • org.gradle.configuration-cache=true مع AGP 9 ممتاز، سيبها.
+  • ضيف Baseline Profile (androidx.profileinstaller) — أول ثانية في فتح الكاميرا
+    بتفرق كتير.
+
+════════════════════════════════════════════
+٥. اللي ناقص لو عايز تبقى بديل حقيقي لجوجل كاميرا
+════════════════════════════════════════════
+1. Pinch to zoom + انتقال ناعم بين العدسات (حالياً قفزة).
+2. Night Sight: 8-15 فريم bracket + merge (تحتاج RAW أو YUV + مكتبة زي libraw/OpenCV).
+3. HDR+: نفس الفكرة على نطاق ديناميكي.
+4. Portrait: depth map من STEREO/DEPTH output، أو blur بـ shader.
+5. AE/AF lock (ضغطة طويلة) — حالياً tap-to-focus بس وبيتلغي بعد 4 ثواني.
+6. Tap-to-focus mapping: بتبعت offset من الـ Box، والـ PreviewView بـ FILL_CENTER
+   بيعمل crop. في الأطراف الفوكس بيقع في مكان غلط. الحل: حوّل الإحداثيات لفضاء
+   الـ PreviewView الفعلي (أو استخدم previewView.meteringPointFactory بعد rotate).
+7. دعم عدسة التيليفوتو الحقيقية: CameraSelector بيلقط عدسة واحدة. لو عايز 5x حقيقي
+   لازم تختار الـ physical camera بـ Camera2CameraInfo.getCameraId + sub-cameras،
+   أو تعمل rebind لعدسة تانية عند الزوم.
+8. مراقبة الحرارة موجودة (جميل) — اربطها بفعل: قلل الـ analysis، اقفل HDR، وبلغ المستخدم.
+
+════════════════════════════════════════════
+٦. اللي اتصحح في الباتش المرفق
+════════════════════════════════════════════
+الملفات المتغيرة:
+  app/build.gradle.kts                                  ← keystore مشروط (P0)
+  app/src/main/AndroidManifest.xml                       ← WRITE_EXTERNAL_STORAGE ≤28
+  scripts/setup-keystores.sh                             ← جديد
+  engine/CameraEngine.kt                                 ← RAW مقلوب + تعليق الشاتر + WB عالق + إنقاذ الفيديو
+  engine/AudioMonitorEngine.kt                           ← الميكروفون + وحدة الـ dBFS
+  viewmodel/CameraViewModel.kt                           ← side effects برّه update + التايمر
+  security/InputSanitizer.kt                             ← دعم العربي
+  sync/DriveApiService.kt                                ← إزالة @Multipart الغلط
+  sync/DriveUploadWorker.kt                              ← multipart/related صح
+  ui/camera/CameraScreen.kt                              ← أذونات ما قبل Q
+  ui/camera/TeleprompterOverlay.kt                       ← سباق maxValue
+  data/local/StudioDao.kt + data/repository/StudioRepository.kt ← حذف الملفات فعلياً
+
+التطبيق:
+  git apply CinePro-fixes.patch
+  bash scripts/setup-keystores.sh
+  ./gradlew assembleDebug
+
+اللي لسه محتاج شغل (مش في الباتش):
+  • refresh توكن الدرايف
+  • Room migration بدل fallbackToDestructiveMigration
+  • LUT حقيقي (shader)
+  • بيانات الهاردوير من الكابابيليتي
+  • pinch zoom
+  • نقل recordingDurationMs لـ StateFlow لوحده

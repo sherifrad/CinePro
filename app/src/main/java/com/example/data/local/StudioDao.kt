@@ -54,6 +54,9 @@ interface MediaTakeDao {
     @Query("UPDATE media_takes SET isFavorite = :favorite WHERE id = :takeId")
     suspend fun setFavorite(takeId: Long, favorite: Boolean)
 
+    @Query("SELECT * FROM media_takes WHERE id = :takeId LIMIT 1")
+    suspend fun getById(takeId: Long): MediaTakeEntity?
+
     @Query("DELETE FROM media_takes WHERE id = :takeId")
     suspend fun deleteById(takeId: Long)
 }

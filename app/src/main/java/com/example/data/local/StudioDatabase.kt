@@ -33,8 +33,7 @@ abstract class StudioDatabase : RoomDatabase() {
                     context.applicationContext,
                     StudioDatabase::class.java,
                     "cinereel_pro_studio.db"
-                ).fallbackToDestructiveMigration(true)
-                    .build()
+                ).build()
                     .also { INSTANCE = it }
             }
         }

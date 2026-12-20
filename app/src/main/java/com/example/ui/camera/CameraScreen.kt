@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -156,9 +159,22 @@ fun CameraScreen(
         }
     }
 
-    DisposableEffect(hasAudioPermission) {
-        viewModel.startSensorsAndAudio(hasAudioPermission)
-        onDispose { viewModel.stopSensorsAndAudio() }
+    DisposableEffect(lifecycleOwner, hasAudioPermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.startSensorsAndAudio(hasAudioPermission)
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopSensorsAndAudio()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.startSensorsAndAudio(hasAudioPermission)
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopSensorsAndAudio()
+        }
     }
 
     if (!hasCameraPermission) {
@@ -236,11 +252,18 @@ fun CameraScreen(
         val isLandscape = maxWidth > maxHeight
         val maxTeleprompterDragDp = (maxHeight - 220.dp).coerceAtLeast(100.dp)
 
-        // 1. Live CameraX PreviewView in SurfaceView PERFORMANCE mode
+        // 1. Live CameraX PreviewView in SurfaceView PERFORMANCE mode with tap-to-focus & pinch-to-zoom
         AndroidView(
             factory = { previewView },
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, _, zoom, _ ->
+                        if (zoom != 1f) {
+                            viewModel.scaleZoomBy(zoom)
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         focusReticlePos = offset
@@ -324,18 +347,8 @@ fun CameraScreen(
             )
         }
 
-        // Shutter flash pulse animation
-        AnimatedVisibility(
-            visible = uiState.shutterFlashPulse,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ChalkWhite.copy(alpha = 0.55f))
-            )
-        }
+        // Shutter flash pulse animation (isolated leaf collector)
+        ShutterFlashPulseHost(pulseFlow = viewModel.shutterFlashPulse)
 
         // 3. Top Pixel-style Quick Settings & Telemetry Bar
         Column(
@@ -474,7 +487,7 @@ fun CameraScreen(
                 }
 
                 if (uiState.isRecording) {
-                    RecordingTallyBadge(durationMs = uiState.recordingDurationMs)
+                    RecordingTallyBadgeHost(durationMsFlow = viewModel.recordingDurationMs)
                 } else if (uiState.isProHudExpanded && uiState.manualSettings.histogramEnabled) {
                     LiveRgbHistogramHost(histogramFlow = viewModel.histogramFlow)
                 } else if (activeLut != null) {
@@ -968,6 +981,32 @@ private fun ThermalWarningPillHost(
             }
         }
     }
+}
+
+@Composable
+private fun ShutterFlashPulseHost(
+    pulseFlow: StateFlow<Boolean>
+) {
+    val visible by pulseFlow.collectAsStateWithLifecycle()
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ChalkWhite.copy(alpha = 0.55f))
+        )
+    }
+}
+
+@Composable
+private fun RecordingTallyBadgeHost(
+    durationMsFlow: StateFlow<Long>
+) {
+    val durationMs by durationMsFlow.collectAsStateWithLifecycle()
+    RecordingTallyBadge(durationMs = durationMs)
 }
 
 @Composable

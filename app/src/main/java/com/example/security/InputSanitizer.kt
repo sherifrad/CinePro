@@ -7,7 +7,7 @@ import java.io.File
  * protecting MediaStore relative paths, local LUT storage, and Google Drive API queries.
  */
 object InputSanitizer {
-    private val INVALID_PATH_CHARS = Regex("[^A-Za-z0-9 _\\-]")
+    private val INVALID_PATH_CHARS = Regex("[^\\p{L}\\p{N} _\\-]")
     private val CONTROL_CHARS = Regex("[\\p{Cntrl}]")
     private val MULTI_SPACE = Regex("\\s+")
 

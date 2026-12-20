@@ -29,6 +29,7 @@ import com.example.data.repository.StudioRepository
 import com.example.engine.AudioMonitorEngine
 import com.example.engine.CameraEngine
 import com.example.engine.HorizonSensorEngine
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 data class CameraUiState(
@@ -54,8 +56,6 @@ data class CameraUiState(
     val activeLutId: Long? = null,
     val lutIntensity: Float = 0.85f,
     val isRecording: Boolean = false,
-    val recordingDurationMs: Long = 0L,
-    val shutterFlashPulse: Boolean = false,
     val showTeleprompter: Boolean = false,
     val teleprompterScrolling: Boolean = false,
     val selectedScriptId: Long? = null,
@@ -97,15 +97,24 @@ class CameraViewModel(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
 
+    // Isolated high-frequency / transient leaf flows to avoid root viewfinder recompositions
     private val _histogramFlow = MutableStateFlow(HistogramData())
     val histogramFlow: StateFlow<HistogramData> = _histogramFlow.asStateFlow()
 
     private val _peakingFlow = MutableStateFlow(PeakingOverlayData())
     val peakingFlow: StateFlow<PeakingOverlayData> = _peakingFlow.asStateFlow()
 
+    private val _recordingDurationMs = MutableStateFlow(0L)
+    val recordingDurationMs: StateFlow<Long> = _recordingDurationMs.asStateFlow()
+
+    private val _shutterFlashPulse = MutableStateFlow(false)
+    val shutterFlashPulse: StateFlow<Boolean> = _shutterFlashPulse.asStateFlow()
+
     val audioState: StateFlow<AudioMonitorState> = audioMonitorEngine.state
     val rollDegrees: StateFlow<Float> = horizonSensorEngine.rollDegrees
     val thermalWarning: StateFlow<String?> = cameraEngine.thermalWarning
+
+    private var countdownJob: Job? = null
 
     init {
         cameraEngine.setCallbacks(
@@ -120,7 +129,7 @@ class CameraViewModel(
                 audioMonitorEngine.feedRecordingAmplitude(amp)
             },
             onDurationUpdate = { durationMs ->
-                _uiState.update { it.copy(recordingDurationMs = durationMs) }
+                _recordingDurationMs.value = durationMs
             }
         )
     }
@@ -172,19 +181,29 @@ class CameraViewModel(
     }
 
     fun setZoomRatio(ratio: Float) {
-        _uiState.update { it.copy(zoomRatio = ratio) }
-        cameraEngine.setZoomRatio(ratio)
+        val caps = _uiState.value.hardwareCapabilities
+        val clamped = ratio.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+        _uiState.update { it.copy(zoomRatio = clamped) }
+        cameraEngine.setZoomRatio(clamped)
+    }
+
+    fun scaleZoomBy(zoomFactor: Float) {
+        if (zoomFactor == 1f || zoomFactor.isNaN() || zoomFactor.isInfinite()) return
+        val state = _uiState.value
+        val caps = state.hardwareCapabilities
+        val next = (state.zoomRatio * zoomFactor).coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+        _uiState.update { it.copy(zoomRatio = next) }
+        cameraEngine.setZoomRatio(next)
     }
 
     fun cycleFlashOption() {
-        var nextFlash = FlashOption.OFF
-        _uiState.update { state ->
+        val updated = _uiState.updateAndGet { state ->
             val values = FlashOption.entries
-            nextFlash = values[(values.indexOf(state.flashOption) + 1) % values.size]
+            val nextFlash = values[(values.indexOf(state.flashOption) + 1) % values.size]
             state.copy(flashOption = nextFlash)
         }
-        // Apply flash/torch in-place without triggering a full CameraX rebind flicker
-        cameraEngine.applyFlashModeInPlace(nextFlash)
+        // Apply side-effect cleanly outside StateFlow.update CAS loop
+        cameraEngine.applyFlashModeInPlace(updated.flashOption)
     }
 
     fun cycleTimer() {
@@ -199,18 +218,17 @@ class CameraViewModel(
     }
 
     fun toggleProHud() {
-        _uiState.update { state ->
-            val expanded = !state.isProHudExpanded
-            cameraEngine.updateAnalyzerFlags(state.manualSettings, expanded)
-            state.copy(isProHudExpanded = expanded)
+        val updated = _uiState.updateAndGet { state ->
+            state.copy(isProHudExpanded = !state.isProHudExpanded)
         }
+        cameraEngine.updateAnalyzerFlags(updated.manualSettings, updated.isProHudExpanded)
     }
 
     fun selectProParameter(param: ProParameter) {
-        _uiState.update { state ->
-            cameraEngine.updateAnalyzerFlags(state.manualSettings, true)
+        val updated = _uiState.updateAndGet { state ->
             state.copy(selectedProParameter = param, isProHudExpanded = true)
         }
+        cameraEngine.updateAnalyzerFlags(updated.manualSettings, true)
     }
 
     fun updateManualShutter(shutterNs: Long) {
@@ -274,11 +292,11 @@ class CameraViewModel(
     }
 
     private fun updateManual(transform: (ManualCameraSettings) -> ManualCameraSettings) {
-        _uiState.update { state ->
-            val updated = transform(state.manualSettings)
-            cameraEngine.applyManualControls(updated, state.hardwareCapabilities)
-            state.copy(manualSettings = updated)
+        val committed = _uiState.updateAndGet { state ->
+            state.copy(manualSettings = transform(state.manualSettings))
         }
+        // Apply Camera2 manual controls strictly outside the CAS retry loop
+        cameraEngine.applyManualControls(committed.manualSettings, committed.hardwareCapabilities)
     }
 
     fun applyReelPreset(preset: ReelPreset) {
@@ -374,21 +392,33 @@ class CameraViewModel(
     }
     fun setShowHardwareInfoSheet(show: Boolean) = _uiState.update { it.copy(showHardwareInfoSheet = show) }
 
-    // Capture trigger (respects timer and teleprompter auto-scroll)
+    // Capture trigger (tapping shutter during countdown cancels timer instead of double-shooting)
     fun onPrimaryCaptureClick(hasAudioPermission: Boolean) {
         val state = _uiState.value
         if (state.isRecording) {
             stopVideoRecording(hasAudioPermission)
             return
         }
-        if (state.timerSeconds > 0 && state.countdownRemaining == 0) {
-            viewModelScope.launch {
-                for (sec in state.timerSeconds downTo 1) {
-                    _uiState.update { it.copy(countdownRemaining = sec) }
-                    delay(1000L)
+        if (countdownJob?.isActive == true || state.countdownRemaining > 0) {
+            countdownJob?.cancel()
+            countdownJob = null
+            _uiState.update { it.copy(countdownRemaining = 0) }
+            postToast("Timer cancelled")
+            return
+        }
+        if (state.timerSeconds > 0) {
+            countdownJob = viewModelScope.launch {
+                try {
+                    for (sec in state.timerSeconds downTo 1) {
+                        _uiState.update { it.copy(countdownRemaining = sec) }
+                        delay(1000L)
+                    }
+                    _uiState.update { it.copy(countdownRemaining = 0) }
+                    countdownJob = null
+                    executeCaptureNow(hasAudioPermission)
+                } finally {
+                    _uiState.update { it.copy(countdownRemaining = 0) }
                 }
-                _uiState.update { it.copy(countdownRemaining = 0) }
-                executeCaptureNow(hasAudioPermission)
             }
         } else {
             executeCaptureNow(hasAudioPermission)
@@ -409,6 +439,7 @@ class CameraViewModel(
 
         if (state.captureMode.isVideo) {
             audioMonitorEngine.pauseForVideoRecording()
+            _recordingDurationMs.value = 0L
             cameraEngine.startVideoRecording(
                 projectName = projectName,
                 preset = state.activePreset,
@@ -419,13 +450,13 @@ class CameraViewModel(
                     _uiState.update {
                         it.copy(
                             isRecording = true,
-                            recordingDurationMs = 0L,
                             teleprompterScrolling = if (autoScroll) true else it.teleprompterScrolling
                         )
                     }
                 },
                 onFinalized = { result ->
                     _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     viewModelScope.launch {
                         repository.recordCapturedTake(
@@ -451,6 +482,7 @@ class CameraViewModel(
                 },
                 onError = { err ->
                     _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     postToast(err)
                 }
@@ -497,9 +529,9 @@ class CameraViewModel(
 
     private fun triggerShutterFlash() {
         viewModelScope.launch {
-            _uiState.update { it.copy(shutterFlashPulse = true) }
+            _shutterFlashPulse.value = true
             delay(130L)
-            _uiState.update { it.copy(shutterFlashPulse = false) }
+            _shutterFlashPulse.value = false
         }
     }
 
@@ -509,6 +541,11 @@ class CameraViewModel(
             delay(2800L)
             _uiState.update { cur -> if (cur.statusToast == message) cur.copy(statusToast = null) else cur }
         }
+    }
+
+    override fun onCleared() {
+        countdownJob?.cancel()
+        super.onCleared()
     }
 
     class Factory(

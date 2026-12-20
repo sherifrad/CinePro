@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -100,19 +101,30 @@ fun FloatingTeleprompterOverlay(
     val maxDragPx = with(density) { maxDragDp.toPx() }.coerceAtLeast(80f)
     val minDragPx = with(density) { (-24).dp.toPx() }
 
-    LaunchedEffect(isScrolling, wpm, activeScript.id) {
+    LaunchedEffect(isScrolling, wpm, fontSize, activeScript.id) {
         if (isScrolling) {
-            // Allow first layout pass to populate scrollState.maxValue before checking
-            if (scrollState.maxValue == 0) {
-                delay(64L)
+            // Wait up to 1.5s for long scripts to finish layout before concluding no scroll needed
+            var waitAttempts = 0
+            while (scrollState.maxValue == 0 && waitAttempts < 30) {
+                delay(50L)
+                waitAttempts++
             }
             if (scrollState.maxValue > 0) {
+                val lineHeightPx = with(density) { (fontSize * 1.42f).sp.toPx() }
+                // ~6.5 words per vertical viewfinder line => pixels per second calibrated to WPM & font size
+                val pxPerSecond = ((wpm / 60f) / 6.5f) * lineHeightPx
+                var lastFrameNanos = withFrameNanos { it }
+                var fractionalAccum = 0f
                 while (scrollState.value < scrollState.maxValue) {
-                    val pxPerTick = (wpm / 45f).coerceIn(1.2f, 9f)
-                    scrollState.scrollTo(
-                        (scrollState.value + pxPerTick.roundToInt()).coerceAtMost(scrollState.maxValue)
-                    )
-                    delay(32L)
+                    val nowNanos = withFrameNanos { it }
+                    val dtSec = ((nowNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    lastFrameNanos = nowNanos
+                    fractionalAccum += pxPerSecond * dtSec
+                    val stepPx = fractionalAccum.toInt()
+                    if (stepPx >= 1) {
+                        fractionalAccum -= stepPx
+                        scrollState.scrollTo((scrollState.value + stepPx).coerceAtMost(scrollState.maxValue))
+                    }
                 }
             }
             onToggleScroll()

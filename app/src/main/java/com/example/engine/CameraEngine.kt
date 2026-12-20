@@ -3,10 +3,16 @@ package com.example.engine
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.RggbChannelVector
+import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Log
@@ -29,6 +35,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -51,14 +58,17 @@ import com.example.security.InputSanitizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 data class CapturedMediaResult(
     val mediaUri: String,
@@ -74,6 +84,7 @@ data class CapturedMediaResult(
 class CameraEngine(private val context: Context) {
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val mainExecutor = ContextCompat.getMainExecutor(context)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -221,7 +232,7 @@ class CameraEngine(private val context: Context) {
                 provider.unbindAll()
 
                 if (mode.isVideo) {
-                    val preferredQualities = if (preset.resolutionLabel.contains("4K")) {
+                    val preferredQualities = if (preset.resolutionLabel.contains("4K") && preBindCaps.supports4kVideo) {
                         listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
                     } else {
                         listOf(Quality.FHD, Quality.HD, Quality.SD)
@@ -254,10 +265,16 @@ class CameraEngine(private val context: Context) {
                             analyzer
                         )
                     } catch (videoErr: Exception) {
-                        Log.w(TAG, "VideoCapture bind fallback to Preview+Analyzer: ${videoErr.message}")
-                        videoCapture = null
+                        Log.w(TAG, "VideoCapture+Analyzer bind fallback to Preview+VideoCapture: ${videoErr.message}")
                         provider.unbindAll()
-                        provider.bindToLifecycle(lifecycleOwner, selector, preview, analyzer)
+                        try {
+                            provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                        } catch (videoOnlyErr: Exception) {
+                            Log.w(TAG, "VideoCapture unavailable; fallback to Preview+Analyzer: ${videoOnlyErr.message}")
+                            videoCapture = null
+                            provider.unbindAll()
+                            provider.bindToLifecycle(lifecycleOwner, selector, preview, analyzer)
+                        }
                     }
                 } else {
                     val captureBuilder = ImageCapture.Builder()
@@ -351,7 +368,7 @@ class CameraEngine(private val context: Context) {
         val desired = if (preferSlowMo) 60 else targetFps.coerceIn(24, 60)
         return available.firstOrNull { it.lower == desired && it.upper == desired }
             ?: available.firstOrNull { it.upper == desired }
-            ?: available.maxByOrNull { it.upper }
+            ?: available.minByOrNull { abs(it.lower - desired) + abs(it.upper - desired) }
     }
 
     private fun resolveDynamicRange(
@@ -417,6 +434,21 @@ class CameraEngine(private val context: Context) {
         val oisModes = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
         val supportsOis = oisModes?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
 
+        // Read real sensor resolution, aperture, and 4K video support from CameraCharacteristics
+        val streamMap = c2Info.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val maxJpegSize = streamMap?.getOutputSizes(ImageFormat.JPEG)
+            ?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        val maxMp = maxJpegSize?.let {
+            ((it.width.toLong() * it.height.toLong()) / 1_000_000.0).roundToInt()
+        }
+        val videoSizes = streamMap?.getOutputSizes(MediaRecorder::class.java)
+        val supports4kVideo = videoSizes?.any {
+            max(it.width, it.height) >= 3840 && min(it.width, it.height) >= 2160
+        } ?: false
+
+        val apertures = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
+        val apertureLabel = apertures?.firstOrNull()?.let { String.format(Locale.US, "f/%.1f", it) }
+
         val zoomState = cameraInfo.zoomState.value
         val minZoom = zoomState?.minZoomRatio ?: 1.0f
         val maxZoom = zoomState?.maxZoomRatio ?: 8.0f
@@ -429,13 +461,13 @@ class CameraEngine(private val context: Context) {
         }
 
         val modelName = Build.MODEL ?: "Android"
-        val isHonor400 = modelName.contains("HONOR", ignoreCase = true) ||
-            modelName.contains("400", ignoreCase = true)
-        val sensorLabel = when {
-            lensFacing == CameraSelector.LENS_FACING_FRONT -> if (isHonor400) "50MP Front f/2.0" else "Front Camera"
-            isHonor400 -> "200MP 1/1.4\" f/1.9 OIS"
-            else -> "${modelName} Camera2"
-        }
+        val facingText = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "Front" else "Main"
+        val sensorLabel = buildList {
+            if (maxMp != null && maxMp > 0) add("${maxMp}MP")
+            add(facingText)
+            if (apertureLabel != null) add(apertureLabel)
+            if (supportsOis) add("OIS")
+        }.joinToString(" ").ifBlank { "$modelName Camera2" }
 
         return CameraHardwareCapabilities(
             deviceModel = modelName,
@@ -443,7 +475,7 @@ class CameraEngine(private val context: Context) {
             supportsRawDng = supportsRaw,
             supports10BitHdr = supportsTenBitHardware,
             supportsOis = supportsOis,
-            supports4kVideo = true,
+            supports4kVideo = supports4kVideo,
             isoRange = isoRange,
             shutterNsRange = shutterRange,
             minFocusDistance = minFocus.coerceAtLeast(1f),
@@ -512,8 +544,14 @@ class CameraEngine(private val context: Context) {
                     CaptureRequest.CONTROL_AWB_MODE,
                     CaptureRequest.CONTROL_AWB_MODE_AUTO
                 )
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.COLOR_CORRECTION_MODE,
+                    CaptureRequest.COLOR_CORRECTION_MODE_FAST
+                )
             }
 
+            // Clear stale manual keys (gains, exposure time, sensitivity) before applying fresh options
+            c2Control.clearCaptureRequestOptions()
             c2Control.setCaptureRequestOptions(optionsBuilder.build())
         } catch (e: Exception) {
             Log.w(TAG, "Partial manual control fallback: ${e.message}")
@@ -551,69 +589,95 @@ class CameraEngine(private val context: Context) {
         val baseName = "CINEREEL_${stamp}"
         val safeProject = InputSanitizer.sanitizeFolderName(projectName, "Reel_Project")
 
-        val jpegValues = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "$baseName.jpg")
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/CineReelPro/$safeProject")
-            }
-        }
-        val jpegOptions = ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver,
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            jpegValues
-        ).build()
+        val jpegOptions = buildPhotoOutputOptions(
+            fileName = "$baseName.jpg",
+            mimeType = "image/jpeg",
+            relativeSubPath = "DCIM/CineReelPro/$safeProject",
+            projectFolder = safeProject
+        )
 
         if (rawEnabled && supportsRaw) {
-            val dngValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "$baseName.dng")
-                put(MediaStore.MediaColumns.MIME_TYPE, "image/x-adobe-dng")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/CineReelPro/$safeProject/RAW")
-                }
-            }
-            val rawOptions = ImageCapture.OutputFileOptions.Builder(
-                context.contentResolver,
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                dngValues
-            ).build()
+            val rawOptions = buildPhotoOutputOptions(
+                fileName = "$baseName.dng",
+                mimeType = "image/x-adobe-dng",
+                relativeSubPath = "DCIM/CineReelPro/$safeProject/RAW",
+                projectFolder = "$safeProject/RAW"
+            )
 
             var savedJpegUri: String? = null
             var savedDngUri: String? = null
             var completedCount = 0
+            var errorCount = 0
+            val delivered = AtomicBoolean(false)
+
+            fun deliverIfReady(force: Boolean = false) {
+                if (!force && (savedJpegUri == null || savedDngUri == null) && completedCount + errorCount < 2) {
+                    return
+                }
+                if (savedJpegUri == null && savedDngUri == null) {
+                    if (force && delivered.compareAndSet(false, true)) {
+                        onError("RAW+JPG capture failed.")
+                    }
+                    return
+                }
+                if (!delivered.compareAndSet(false, true)) return
+
+                val hasRaw = !savedDngUri.isNullOrBlank()
+                onCaptured(
+                    CapturedMediaResult(
+                        mediaUri = savedJpegUri ?: savedDngUri.orEmpty(),
+                        rawDngUri = savedDngUri,
+                        fileName = if (savedJpegUri != null) "$baseName.jpg" else "$baseName.dng",
+                        mediaType = if (hasRaw) "RAW_PHOTO" else "PHOTO",
+                        mimeType = if (savedJpegUri != null) "image/jpeg" else "image/x-adobe-dng",
+                        resolution = if (hasRaw && savedJpegUri != null) "RAW DNG + Hi-Res JPG" else "Hi-Res Photo"
+                    )
+                )
+            }
+
+            val safetyTimeout = Runnable { deliverIfReady(force = true) }
+            mainHandler.postDelayed(safetyTimeout, 3000L)
 
             val callback = object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     val uri = outputFileResults.savedUri?.toString().orEmpty()
-                    if (uri.contains("dng", ignoreCase = true) || completedCount == 0 && savedDngUri == null) {
+                    val isRaw = outputFileResults.imageFormat == ImageFormat.RAW_SENSOR ||
+                        uri.endsWith(".dng", ignoreCase = true) ||
+                        uri.contains("dng", ignoreCase = true)
+                    if (isRaw && savedDngUri == null) {
                         savedDngUri = uri
-                    } else {
+                    } else if (savedJpegUri == null) {
                         savedJpegUri = uri
+                    } else if (savedDngUri == null) {
+                        savedDngUri = uri
                     }
                     completedCount++
-                    if (completedCount >= 2 || (savedJpegUri != null && savedDngUri != null)) {
-                        onCaptured(
-                            CapturedMediaResult(
-                                mediaUri = savedJpegUri ?: savedDngUri.orEmpty(),
-                                rawDngUri = savedDngUri,
-                                fileName = "$baseName.jpg",
-                                mediaType = "RAW_PHOTO",
-                                mimeType = "image/jpeg",
-                                resolution = "RAW DNG + Hi-Res JPG"
-                            )
-                        )
+                    if (completedCount + errorCount >= 2 || (savedJpegUri != null && savedDngUri != null)) {
+                        mainHandler.removeCallbacks(safetyTimeout)
+                        deliverIfReady(force = true)
                     }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    onError("RAW+JPG capture error: ${exception.localizedMessage}")
+                    errorCount++
+                    if (completedCount > 0) {
+                        mainHandler.removeCallbacks(safetyTimeout)
+                        deliverIfReady(force = true)
+                    } else if (errorCount >= 2) {
+                        mainHandler.removeCallbacks(safetyTimeout)
+                        if (delivered.compareAndSet(false, true)) {
+                            onError("RAW+JPG capture error: ${exception.localizedMessage}")
+                        }
+                    }
                 }
             }
 
             try {
+                // CameraX 1.5.0 signature: takePicture(rawOutputFileOptions, jpegOutputFileOptions, executor, callback)
                 capture.takePicture(rawOptions, jpegOptions, mainExecutor, callback)
                 return
             } catch (_: Exception) {
+                mainHandler.removeCallbacks(safetyTimeout)
                 // Fallback seamlessly to single JPEG if sensor rejects dual output
             }
         }
@@ -641,6 +705,32 @@ class CameraEngine(private val context: Context) {
         )
     }
 
+    private fun buildPhotoOutputOptions(
+        fileName: String,
+        mimeType: String,
+        relativeSubPath: String,
+        projectFolder: String
+    ): ImageCapture.OutputFileOptions {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.Images.Media.RELATIVE_PATH, relativeSubPath)
+            }
+            ImageCapture.OutputFileOptions.Builder(
+                context.contentResolver,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values
+            ).build()
+        } else {
+            // API 24-28: save to app-private external DCIM dir (zero WRITE_EXTERNAL_STORAGE required)
+            val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DCIM) ?: context.filesDir
+            val folder = File(baseDir, "CineReelPro/$projectFolder").apply { mkdirs() }
+            val outFile = File(folder, fileName)
+            ImageCapture.OutputFileOptions.Builder(outFile).build()
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun startVideoRecording(
         projectName: String,
@@ -659,19 +749,26 @@ class CameraEngine(private val context: Context) {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "REEL_${stamp}.mp4"
         val safeProject = InputSanitizer.sanitizeFolderName(projectName, "Reel_Project")
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+
+        var pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
                 put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CineReelPro/$safeProject")
             }
+            val outputOptions = MediaStoreOutputOptions.Builder(
+                context.contentResolver,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            ).setContentValues(values).build()
+            capture.output.prepareRecording(context, outputOptions)
+        } else {
+            // API 24-28: save to app-private external Movies dir (zero WRITE_EXTERNAL_STORAGE required)
+            val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+            val folder = File(baseDir, "CineReelPro/$safeProject").apply { mkdirs() }
+            val outputOptions = FileOutputOptions.Builder(File(folder, fileName)).build()
+            capture.output.prepareRecording(context, outputOptions)
         }
-        val outputOptions = MediaStoreOutputOptions.Builder(
-            context.contentResolver,
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        ).setContentValues(values).build()
 
-        var pending = capture.output.prepareRecording(context, outputOptions)
         if (hasAudioPermission) {
             pending = pending.withAudioEnabled()
         }
@@ -692,20 +789,23 @@ class CameraEngine(private val context: Context) {
                 is VideoRecordEvent.Finalize -> {
                     recordingActiveFlag = false
                     activeRecording = null
-                    if (event.hasError()) {
-                        onError("Recording stopped with error (${event.error}).")
-                    } else {
+                    val outputUri = event.outputResults.outputUri
+                    val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
+                    val hasSalvageableClip = outputUri != Uri.EMPTY && durationMs >= 500L
+                    if (!event.hasError() || hasSalvageableClip) {
                         onFinalized(
                             CapturedMediaResult(
-                                mediaUri = event.outputResults.outputUri.toString(),
+                                mediaUri = outputUri.toString(),
                                 fileName = fileName,
                                 mediaType = "VIDEO",
                                 mimeType = "video/mp4",
-                                durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L,
+                                durationMs = durationMs,
                                 resolution = preset.resolutionLabel,
                                 fps = preset.targetFps
                             )
                         )
+                    } else {
+                        onError("Recording stopped with error (${event.error}).")
                     }
                 }
             }
@@ -822,13 +922,22 @@ class CameraEngine(private val context: Context) {
                 y += stepY
             }
 
-            val maxBin = max(1, maxOf(lumaBinsScratch.maxOrNull() ?: 1, rBinsScratch.maxOrNull() ?: 1))
+            // Normalize RGB channels together and Luma independently so bright luma spikes don't crush RGB curves
+            val maxLumaBin = max(1, lumaBinsScratch.maxOrNull() ?: 1)
+            val maxRgbBin = max(
+                1,
+                maxOf(
+                    rBinsScratch.maxOrNull() ?: 1,
+                    gBinsScratch.maxOrNull() ?: 1,
+                    bBinsScratch.maxOrNull() ?: 1
+                )
+            )
             val histogram = if (wantHistogram) {
                 HistogramData(
-                    red = List(32) { (rBinsScratch[it].toFloat() / maxBin).coerceIn(0f, 1f) },
-                    green = List(32) { (gBinsScratch[it].toFloat() / maxBin).coerceIn(0f, 1f) },
-                    blue = List(32) { (bBinsScratch[it].toFloat() / maxBin).coerceIn(0f, 1f) },
-                    luma = List(32) { (lumaBinsScratch[it].toFloat() / maxBin).coerceIn(0f, 1f) },
+                    red = List(32) { (rBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
+                    green = List(32) { (gBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
+                    blue = List(32) { (bBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
+                    luma = List(32) { (lumaBinsScratch[it].toFloat() / maxLumaBin).coerceIn(0f, 1f) },
                     overexposedPercent = if (totalSamples > 0) (overexposedSamples * 100f / totalSamples) else 0f
                 )
             } else {
@@ -870,6 +979,7 @@ class CameraEngine(private val context: Context) {
 
     fun release() {
         stopVideoRecording()
+        stopThermalMonitoring()
         cameraProvider?.unbindAll()
         analysisExecutor.shutdown()
     }

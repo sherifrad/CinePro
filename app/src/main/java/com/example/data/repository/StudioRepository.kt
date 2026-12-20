@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import androidx.core.net.toUri
 import com.example.data.local.BackupQueueEntity
 import com.example.data.local.LutProfileEntity
 import com.example.data.local.MediaTakeEntity
@@ -12,6 +13,7 @@ import com.example.data.local.TeleprompterScriptEntity
 import com.example.sync.DriveUploadWorker
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import java.io.File
 
 class StudioRepository(
     private val context: Context,
@@ -167,8 +169,33 @@ class StudioRepository(
     }
 
     suspend fun deleteTake(takeId: Long) {
+        val existing = database.mediaTakeDao().getById(takeId)
+        if (existing != null) {
+            deleteBackingMedia(existing.mediaStoreUri)
+            existing.rawDngUri?.let { deleteBackingMedia(it) }
+        }
         database.backupQueueDao().deleteByTakeId(takeId)
         database.mediaTakeDao().deleteById(takeId)
+    }
+
+    private fun deleteBackingMedia(uriString: String) {
+        if (uriString.isBlank()) return
+        runCatching {
+            val uri = uriString.toUri()
+            if (uri.scheme == "file") {
+                val path = uri.path ?: return
+                val target = File(path)
+                val allowedRoots = listOfNotNull(
+                    context.getExternalFilesDir(null),
+                    context.filesDir
+                )
+                if (allowedRoots.any { root -> com.example.security.InputSanitizer.isFileConfinedInDir(target, root) }) {
+                    target.delete()
+                }
+            } else if (uri.scheme == "content") {
+                context.contentResolver.delete(uri, null, null)
+            }
+        }
     }
 
     suspend fun saveLut(lut: LutProfileEntity): Long = database.lutProfileDao().insert(lut)

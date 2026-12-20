@@ -2,7 +2,6 @@ package com.example.sync
 
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
-import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
 import retrofit2.Response
@@ -11,9 +10,7 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
-import retrofit2.http.Multipart
 import retrofit2.http.POST
-import retrofit2.http.Part
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
 
@@ -50,12 +47,14 @@ interface DriveApiService {
         @Body metadata: DriveFileMetadataRequest
     ): Response<DriveFileItem>
 
-    @Multipart
+    /**
+     * Google Drive v3 multipart upload strictly requires Content-Type: multipart/related
+     * with unnamed JSON metadata + media parts (NOT Retrofit @Multipart / multipart/form-data).
+     */
     @POST("upload/drive/v3/files?uploadType=multipart")
-    suspend fun uploadFileMultipart(
+    suspend fun uploadFileMultipartRelated(
         @Header("Authorization") bearerToken: String,
-        @Part("metadata") metadata: RequestBody,
-        @Part media: MultipartBody.Part
+        @Body multipartRelatedBody: RequestBody
     ): Response<DriveFileItem>
 
     companion object {

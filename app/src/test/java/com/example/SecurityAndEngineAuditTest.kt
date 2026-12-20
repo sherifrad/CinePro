@@ -141,4 +141,53 @@ class SecurityAndEngineAuditTest {
 
         outsideFile.delete()
     }
+
+    @Test
+    fun `sanitizeFolderName preserves Arabic and Unicode names while blocking traversal`() {
+        val arabic = InputSanitizer.sanitizeFolderName("ريل الشارع 2026")
+        assertEquals("ريل الشارع 2026", arabic)
+
+        val arabicWithTraversal = InputSanitizer.sanitizeFolderName("../ريل/الشارع")
+        assertFalse(arabicWithTraversal.contains(".."))
+        assertFalse(arabicWithTraversal.contains("/"))
+        assertTrue(arabicWithTraversal.contains("ريل"))
+    }
+
+    @Test
+    fun `MultipartRelatedRequestBody writes valid Google Drive multipart related payload with exact length`() {
+        val payloadBytes = "FAKE_MP4_PAYLOAD_DATA_123456".toByteArray(Charsets.UTF_8)
+        val metadataJson = """{"name":"REEL_01.mp4","parents":["folder123"]}"""
+        val body = com.example.sync.MultipartRelatedRequestBody(
+            metadataJson = metadataJson,
+            mediaMimeType = "video/mp4",
+            mediaContentLength = payloadBytes.size.toLong(),
+            openMediaStream = { payloadBytes.inputStream() },
+            isCancelled = { false },
+            onProgress = {},
+            boundary = "test_boundary_42"
+        )
+
+        assertEquals("multipart/related; boundary=test_boundary_42", body.contentType().toString())
+        val buffer = okio.Buffer()
+        body.writeTo(buffer)
+        val raw = buffer.readUtf8()
+
+        assertEquals(raw.toByteArray(Charsets.UTF_8).size.toLong(), body.contentLength())
+        assertTrue(raw.contains("--test_boundary_42\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadataJson"))
+        assertTrue(raw.contains("--test_boundary_42\r\nContent-Type: video/mp4\r\n\r\nFAKE_MP4_PAYLOAD_DATA_123456"))
+        assertTrue(raw.endsWith("--test_boundary_42--\r\n"))
+        assertFalse("Must not emit multipart/form-data Content-Disposition", raw.contains("form-data"))
+    }
+
+    @Test
+    fun `AudioMonitorEngine convertAmplitudeToDbFs handles both linear and negative dBFS inputs`() {
+        val silent = com.example.engine.AudioMonitorEngine.convertAmplitudeToDbFs(0.0, 0f)
+        assertEquals(-60f, silent, 0.01f)
+
+        val linearHalf = com.example.engine.AudioMonitorEngine.convertAmplitudeToDbFs(0.5, 0f)
+        assertTrue("0.5 linear should be roughly -6 dBFS", linearHalf in -6.5f..-5.5f)
+
+        val negativeDb = com.example.engine.AudioMonitorEngine.convertAmplitudeToDbFs(-18.0, 3f)
+        assertEquals(-15f, negativeDb, 0.01f)
+    }
 }

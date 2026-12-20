@@ -25,6 +25,7 @@ import kotlin.math.sqrt
 
 class AudioMonitorEngine(private val context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val recordLock = Any()
 
     private val _state = MutableStateFlow(AudioMonitorState())
     val state: StateFlow<AudioMonitorState> = _state.asStateFlow()
@@ -36,7 +37,7 @@ class AudioMonitorEngine(private val context: Context) {
     private var isExternalRecordingActive = false
     private var peakDecayHold = -60f
 
-    // Fixed ring buffer & 20Hz UI emission throttle to avoid 43Hz Compose recomposition churn
+    // Fixed ring buffer & 20Hz UI emission throttle to avoid Compose recomposition churn
     private val waveRing = FloatArray(48) { 0.04f }
     private var ringHead = 0
     private var lastUiEmitMs = 0L
@@ -87,7 +88,9 @@ class AudioMonitorEngine(private val context: Context) {
         val target = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
             .firstOrNull { it.id == deviceId }
         if (target != null) {
-            runCatching { audioRecord?.setPreferredDevice(target) }
+            synchronized(recordLock) {
+                runCatching { audioRecord?.setPreferredDevice(target) }
+            }
         }
     }
 
@@ -152,7 +155,14 @@ class AudioMonitorEngine(private val context: Context) {
                 return@launch
             }
 
-            audioRecord = recorder
+            synchronized(recordLock) {
+                if (isExternalRecordingActive) {
+                    runCatching { recorder.release() }
+                    return@launch
+                }
+                audioRecord = recorder
+            }
+
             val selectedId = _state.value.selectedDeviceId
             audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
                 .firstOrNull { it.id == selectedId }
@@ -184,23 +194,42 @@ class AudioMonitorEngine(private val context: Context) {
                             pushAudioReading(accumulatedPeakDb)
                             accumulatedPeakDb = -60f
                         }
+                    } else if (read < 0) {
+                        break
                     }
                 }
             } catch (_: Exception) {
                 // Gracefully release if hardware audio channel is preempted
             } finally {
-                runCatching { recorder.stop() }
-                runCatching { recorder.release() }
-                audioRecord = null
-                _state.update { it.copy(isActive = false) }
+                synchronized(recordLock) {
+                    if (audioRecord === recorder) {
+                        runCatching { recorder.stop() }
+                        runCatching { recorder.release() }
+                        audioRecord = null
+                    }
+                }
+                if (!isExternalRecordingActive) {
+                    _state.update { it.copy(isActive = false) }
+                }
             }
         }
     }
 
+    /**
+     * Synchronously stops and releases AudioRecord before CameraX Recorder starts withAudioEnabled()
+     * so the hardware microphone input is never contended.
+     */
     fun pauseForVideoRecording() {
         isExternalRecordingActive = true
         monitorJob?.cancel()
         monitorJob = null
+        synchronized(recordLock) {
+            audioRecord?.let { rec ->
+                runCatching { rec.stop() }
+                runCatching { rec.release() }
+            }
+            audioRecord = null
+        }
     }
 
     fun resumeAfterVideoRecording(scope: CoroutineScope, hasAudioPermission: Boolean) {
@@ -208,13 +237,11 @@ class AudioMonitorEngine(private val context: Context) {
         startMonitoring(scope, hasAudioPermission)
     }
 
-    fun feedRecordingAmplitude(amplitudeLinear: Double) {
+    fun feedRecordingAmplitude(rawAmplitude: Double) {
         val now = System.currentTimeMillis()
         if (now - lastUiEmitMs < UI_EMIT_INTERVAL_MS) return
         lastUiEmitMs = now
-        val gainMult = 10.0.pow(_state.value.inputGainDb / 20.0)
-        val clamped = (amplitudeLinear * gainMult).coerceIn(1e-4, 1.0)
-        val dbFs = (20.0 * log10(clamped)).toFloat().coerceIn(-60f, 0f)
+        val dbFs = convertAmplitudeToDbFs(rawAmplitude, _state.value.inputGainDb)
         pushAudioReading(dbFs)
     }
 
@@ -234,7 +261,7 @@ class AudioMonitorEngine(private val context: Context) {
             current.copy(
                 currentDbFs = dbFs,
                 peakDbFs = peakDecayHold,
-                isClipping = dbFs > -1.2f,
+                isClipping = dbFs > -0.5f,
                 waveformSamples = orderedWave,
                 isActive = true
             )
@@ -244,12 +271,33 @@ class AudioMonitorEngine(private val context: Context) {
     fun stopMonitoring() {
         monitorJob?.cancel()
         monitorJob = null
-        runCatching { audioRecord?.stop() }
-        runCatching { audioRecord?.release() }
-        audioRecord = null
+        synchronized(recordLock) {
+            audioRecord?.let { rec ->
+                runCatching { rec.stop() }
+                runCatching { rec.release() }
+            }
+            audioRecord = null
+        }
+        _state.update { it.copy(isActive = false) }
     }
 
     companion object {
         const val UI_EMIT_INTERVAL_MS = 50L // 20Hz smooth UI cadence
+
+        /**
+         * Handles both CameraX linear amplitude (0.0..1.0) and negative dBFS readings safely.
+         */
+        internal fun convertAmplitudeToDbFs(rawAmplitude: Double, inputGainDb: Float): Float {
+            if (rawAmplitude.isNaN() || rawAmplitude.isInfinite()) return -60f
+            return if (rawAmplitude < 0.0) {
+                (rawAmplitude.toFloat() + inputGainDb).coerceIn(-60f, 0f)
+            } else if (rawAmplitude <= 0.0) {
+                -60f
+            } else {
+                val gainMult = 10.0.pow(inputGainDb / 20.0)
+                val clamped = (rawAmplitude * gainMult).coerceIn(1e-4, 1.0)
+                (20.0 * log10(clamped)).toFloat().coerceIn(-60f, 0f)
+            }
+        }
     }
 }
