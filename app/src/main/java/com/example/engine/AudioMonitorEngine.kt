@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
 import com.example.data.model.AudioInputDevice
 import com.example.data.model.AudioMonitorState
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,9 @@ class AudioMonitorEngine(private val context: Context) {
 
     private var monitorJob: Job? = null
     private var audioRecord: AudioRecord? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var activeScope: CoroutineScope? = null
+    private var activeHasPermission: Boolean = false
 
     @Volatile
     private var isExternalRecordingActive = false
@@ -99,7 +103,15 @@ class AudioMonitorEngine(private val context: Context) {
     }
 
     fun setWindCut(enabled: Boolean) {
+        val changed = _state.value.windCutEnabled != enabled
         _state.update { it.copy(windCutEnabled = enabled) }
+        if (changed && !isExternalRecordingActive && activeHasPermission) {
+            val scope = activeScope
+            if (scope != null && monitorJob?.isActive == true) {
+                stopMonitoring()
+                startMonitoring(scope, true)
+            }
+        }
     }
 
     fun setLiveMonitoring(enabled: Boolean) {
@@ -114,6 +126,8 @@ class AudioMonitorEngine(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startMonitoring(scope: CoroutineScope, hasAudioPermission: Boolean) {
+        activeScope = scope
+        activeHasPermission = hasAudioPermission
         refreshInputDevices()
         if (!hasAudioPermission || isExternalRecordingActive || monitorJob?.isActive == true) return
 
@@ -161,6 +175,11 @@ class AudioMonitorEngine(private val context: Context) {
                     return@launch
                 }
                 audioRecord = recorder
+                if (_state.value.windCutEnabled && NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = runCatching {
+                        NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
+                    }.getOrNull()
+                }
             }
 
             val selectedId = _state.value.selectedDeviceId
@@ -203,6 +222,8 @@ class AudioMonitorEngine(private val context: Context) {
             } finally {
                 synchronized(recordLock) {
                     if (audioRecord === recorder) {
+                        runCatching { noiseSuppressor?.release() }
+                        noiseSuppressor = null
                         runCatching { recorder.stop() }
                         runCatching { recorder.release() }
                         audioRecord = null
@@ -224,6 +245,8 @@ class AudioMonitorEngine(private val context: Context) {
         monitorJob?.cancel()
         monitorJob = null
         synchronized(recordLock) {
+            runCatching { noiseSuppressor?.release() }
+            noiseSuppressor = null
             audioRecord?.let { rec ->
                 runCatching { rec.stop() }
                 runCatching { rec.release() }
@@ -272,6 +295,8 @@ class AudioMonitorEngine(private val context: Context) {
         monitorJob?.cancel()
         monitorJob = null
         synchronized(recordLock) {
+            runCatching { noiseSuppressor?.release() }
+            noiseSuppressor = null
             audioRecord?.let { rec ->
                 runCatching { rec.stop() }
                 runCatching { rec.release() }

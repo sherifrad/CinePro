@@ -509,7 +509,7 @@ class CameraViewModel(
                                 shutterDisplay = shutterLabel,
                                 lensLabel = lensLabel,
                                 lutName = activeLutName,
-                                audioSource = "—"
+                                audioSource = "None"
                             )
                         )
                         val label = if (result.rawDngUri != null) "RAW DNG + JPG saved" else "Photo saved"

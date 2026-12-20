@@ -152,7 +152,7 @@ class StudioGalleryViewModel(
                 is DriveAuthOutcome.Authorized -> {
                     repository.preferences.saveDriveAuth(outcome.accountEmail, outcome.accessToken)
                     repository.resumeAndSyncNow(immediateOverride = !settings.value.wifiOnlyBackup)
-                    _uiState.update { it.copy(statusBanner = "Google Drive connected — Wi-Fi backup armed") }
+                    _uiState.update { it.copy(statusBanner = "Google Drive connected, Wi-Fi backup armed") }
                 }
                 is DriveAuthOutcome.Error -> {
                     _uiState.update { it.copy(statusBanner = outcome.message) }

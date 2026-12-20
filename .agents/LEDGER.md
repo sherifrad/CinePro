@@ -1,0 +1,22 @@
+# MACA Execution Ledger
+
+- `PHASE_0`: 2026-12-21. Honor 400 (`DNY-NX9`, Android 17, `qcom`) connected and probed via `adb shell dumpsys media.camera`.
+- `APPROVAL`: what=plan_and_scope by=user date=2026-12-21 (Honor 400 ADB connected, study via ADB+web, keep Google Drive sync as-is).
+- `PHASE_1`: Wrote `.agents/SPEC_AND_AUDIT.md`, `README.md`, `docs/ARCHITECTURE.md`, and `docs/HONOR_400_CAMERA_GUIDE.md`.
+- `PHASE_2`: Applied Honor 400 multi-cam, 200MP detection, Camera2 `TonemapCurve` shadow lift, Portrait bokeh scene mode, Preview stabilization, Rotation-Vector horizon leveler, Audio `NoiseSuppressor` + live wind-cut restart, `cinema_log_24` aspect fix, and `antislop` em-dash/honest-label fixes.
+- `PHASE_3`: Review performed as same-model diff audit (prior `research` subagent hit HTTP 402 credit limit and was not re-dispatched). Verified via `git status` and automated tests.
+- `PHASE_4`: `./gradlew testDebugUnitTest assembleDebug --no-daemon` passed (exit 0). **17 tests run, 0 failed, 0 skipped.**
+- `DEVICE_INSTALL`: Passed 2026-12-21 after user approved uninstall/reinstall. App launched cleanly on HONOR 400 (`DNY-NX9`, PID `11667`), zero crashes or `CameraEngine` errors in `logcat`, user confirmed pass.
+
+## Findings & Debt Table
+| ID | Area | Severity | Status | Notes |
+|---|---|---|---|---|
+| DEBT-01 | CameraEngine | HIGH | RESOLVED | `PORTRAIT` now requests `BOKEH_STILL_CAPTURE` (when supported) + `CAPTURE_MODE_MAXIMIZE_QUALITY`; `NIGHT` uses `CAPTURE_MODE_MAXIMIZE_QUALITY` |
+| DEBT-02 | CameraEngine | HIGH | RESOLVED | Prefers back `LOGICAL_MULTI_CAMERA` (Honor 400 Camera 3: `0.4x-10x`) and detects 200MP `MAXIMUM_RESOLUTION` (`16256x12192`) |
+| DEBT-03 | CameraEngine | MEDIUM | RESOLVED | `shadowLift` wired to Camera2 `TONEMAP_MODE_CONTRAST_CURVE` + `TonemapCurve` |
+| DEBT-04 | HorizonSensorEngine | MEDIUM | RESOLVED | Upgraded to `TYPE_ROTATION_VECTOR` with `TYPE_ACCELEROMETER` fallback |
+| DEBT-05 | AudioMonitorEngine | MEDIUM | RESOLVED | Restarts `AudioRecord` on `windCutEnabled` toggle and attaches `NoiseSuppressor` when available |
+| DEBT-06 | Antislop R-02/R-26 | LOW | RESOLVED | Removed all 5 em dashes from UI/source strings; relabeled `AudioRackSheet` toggle to "Visual Clip Cue Alert" |
+| DEBT-07 | Robolectric | HIGH | RESOLVED | Updated `@Config(sdk = [36])` to `@Config(sdk = [35])` for Java 17 compatibility |
+| DEBT-08 | ReelPresets | LOW | RESOLVED | Fixed `cinema_log_24` `aspectRatio` from `9f / 16f` to `16f / 9f` |
+| DEBT-09 | Device Deploy | LOW | RESOLVED | Uninstalled mismatched APK, installed new debug build on Honor 400 (`DNY-NX9`), zero crash logs, user confirmed |

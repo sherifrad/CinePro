@@ -323,8 +323,8 @@ fun AudioRackSheet(
                 ) {
                     Icon(Icons.Default.Headphones, contentDescription = null, tint = OpticalCyan)
                     Column {
-                        Text("Headphone Cue Monitoring", style = MaterialTheme.typography.titleSmall, color = ChalkWhite)
-                        Text("Visual + cue feedback when wired/BT headphones active", style = MaterialTheme.typography.bodySmall, color = CoolTitanium)
+                        Text("Visual Clip Cue Alert", style = MaterialTheme.typography.titleSmall, color = ChalkWhite)
+                        Text("Highlight waveform border when peaks near 0 dBFS", style = MaterialTheme.typography.bodySmall, color = CoolTitanium)
                     }
                 }
                 Switch(checked = audioState.liveMonitoringEnabled, onCheckedChange = onLiveMonitorToggle)

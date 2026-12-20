@@ -296,7 +296,7 @@ fun ProHudDock(
                         ProDialRow(
                             title = "WHITE BALANCE",
                             readout = if (manualSettings.isManualWb) "${manualSettings.whiteBalanceKelvin}K" else "AUTO WB",
-                            hint = "2600K Tungsten — 9000K Shade",
+                            hint = "2600K Tungsten to 9000K Shade",
                             value = norm,
                             onValueChange = { frac ->
                                 val k = (2600 + (frac * 6400)).toInt()

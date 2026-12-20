@@ -7,6 +7,7 @@ import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.RggbChannelVector
+import android.hardware.camera2.params.TonemapCurve
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -203,9 +204,7 @@ class CameraEngine(private val context: Context) {
             try {
                 val provider = providerFuture.get()
                 cameraProvider = provider
-                val selector = CameraSelector.Builder()
-                    .requireLensFacing(lensFacing)
-                    .build()
+                val selector = buildPreferredSelector(provider, lensFacing)
 
                 val selectedCameraInfo = provider.availableCameraInfos.firstOrNull { camInfo ->
                     selector.filter(listOf(camInfo)).isNotEmpty()
@@ -279,13 +278,23 @@ class CameraEngine(private val context: Context) {
                 } else {
                     val captureBuilder = ImageCapture.Builder()
                         .setCaptureMode(
-                            if (mode == CaptureMode.NIGHT) {
+                            if (mode == CaptureMode.NIGHT || mode == CaptureMode.PORTRAIT) {
                                 ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
                             } else {
                                 ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
                             }
                         )
                         .setFlashMode(mapFlashMode(flashOption))
+
+                    if (mode == CaptureMode.PORTRAIT && preBindCaps.supportsBokehSceneMode &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ) {
+                        val ext = Camera2Interop.Extender(captureBuilder)
+                        ext.setCaptureRequestOption(
+                            CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
+                            CaptureRequest.CONTROL_EXTENDED_SCENE_MODE_BOKEH_STILL_CAPTURE
+                        )
+                    }
 
                     if (rawEnabled && preBindCaps.supportsRawDng) {
                         runCatching {
@@ -332,7 +341,14 @@ class CameraEngine(private val context: Context) {
         val videoStabModes = c2Info.getCameraCharacteristic(
             CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
         )
-        if (videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION) == true
+        ) {
+            ext.setCaptureRequestOption(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+            )
+        } else if (videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) {
             ext.setCaptureRequestOption(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
@@ -446,6 +462,30 @@ class CameraEngine(private val context: Context) {
             max(it.width, it.height) >= 3840 && min(it.width, it.height) >= 2160
         } ?: false
 
+        val supportsLogicalMultiCam = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            capsArray?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true
+        } else {
+            false
+        }
+
+        val maxResSize = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)
+        } else {
+            null
+        }
+        val maxResMp = maxResSize?.let {
+            ((it.width.toLong() * it.height.toLong()) / 1_000_000.0).roundToInt()
+        }
+        val supportsMaxRes200Mp = (maxResMp ?: 0) >= 150
+        val maxResLabel = maxResMp?.takeIf { it > 0 }?.let { "${it}MP Max-Res" }
+
+        val supportsBokehSceneMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_EXTENDED_SCENE_MODE_CAPABILITIES)
+                ?.any { it.mode == CaptureRequest.CONTROL_EXTENDED_SCENE_MODE_BOKEH_STILL_CAPTURE } == true
+        } else {
+            false
+        }
+
         val apertures = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
         val apertureLabel = apertures?.firstOrNull()?.let { String.format(Locale.US, "f/%.1f", it) }
 
@@ -453,20 +493,21 @@ class CameraEngine(private val context: Context) {
         val minZoom = zoomState?.minZoomRatio ?: 1.0f
         val maxZoom = zoomState?.maxZoomRatio ?: 8.0f
 
-        val pills = buildList {
-            if (minZoom <= 0.75f && lensFacing == CameraSelector.LENS_FACING_BACK) add(0.6f)
-            add(1.0f)
-            if (maxZoom >= 2.0f) add(2.0f)
-            if (maxZoom >= 4.0f && lensFacing == CameraSelector.LENS_FACING_BACK) add(4.0f)
-        }
+        val pills = buildLensPills(
+            minZoom = minZoom,
+            maxZoom = maxZoom,
+            isBack = lensFacing == CameraSelector.LENS_FACING_BACK
+        )
 
         val modelName = Build.MODEL ?: "Android"
         val facingText = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "Front" else "Main"
         val sensorLabel = buildList {
-            if (maxMp != null && maxMp > 0) add("${maxMp}MP")
+            if (maxResMp != null && maxResMp > 0) add("${maxResMp}MP")
+            else if (maxMp != null && maxMp > 0) add("${maxMp}MP")
             add(facingText)
             if (apertureLabel != null) add(apertureLabel)
             if (supportsOis) add("OIS")
+            if (supportsLogicalMultiCam) add("Multi-Cam")
         }.joinToString(" ").ifBlank { "$modelName Camera2" }
 
         return CameraHardwareCapabilities(
@@ -476,6 +517,10 @@ class CameraEngine(private val context: Context) {
             supports10BitHdr = supportsTenBitHardware,
             supportsOis = supportsOis,
             supports4kVideo = supports4kVideo,
+            supportsMaxRes200Mp = supportsMaxRes200Mp,
+            maxResLabel = maxResLabel,
+            supportsLogicalMultiCam = supportsLogicalMultiCam,
+            supportsBokehSceneMode = supportsBokehSceneMode,
             isoRange = isoRange,
             shutterNsRange = shutterRange,
             minFocusDistance = minFocus.coerceAtLeast(1f),
@@ -547,6 +592,22 @@ class CameraEngine(private val context: Context) {
                 optionsBuilder.setCaptureRequestOption(
                     CaptureRequest.COLOR_CORRECTION_MODE,
                     CaptureRequest.COLOR_CORRECTION_MODE_FAST
+                )
+            }
+
+            // Pixel-style dual exposure shadow lift mapped via Camera2 contrast tone curve
+            if (abs(settings.shadowLift) > 0.04f) {
+                val points = buildShadowLiftTonemapCurve(settings.shadowLift)
+                val curve = TonemapCurve(points, points, points)
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.TONEMAP_MODE,
+                    CaptureRequest.TONEMAP_MODE_CONTRAST_CURVE
+                )
+                optionsBuilder.setCaptureRequestOption(CaptureRequest.TONEMAP_CURVE, curve)
+            } else {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.TONEMAP_MODE,
+                    CaptureRequest.TONEMAP_MODE_FAST
                 )
             }
 
@@ -984,7 +1045,61 @@ class CameraEngine(private val context: Context) {
         analysisExecutor.shutdown()
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun buildPreferredSelector(
+        provider: ProcessCameraProvider,
+        lensFacing: Int
+    ): CameraSelector {
+        if (lensFacing != CameraSelector.LENS_FACING_BACK) {
+            return CameraSelector.Builder().requireLensFacing(lensFacing).build()
+        }
+        val logicalBack = provider.availableCameraInfos.firstOrNull { info ->
+            val c2 = Camera2CameraInfo.from(info)
+            val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
+            val caps = c2.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+            facing == CameraCharacteristics.LENS_FACING_BACK &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                caps?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true
+        }
+        return if (logicalBack != null) {
+            CameraSelector.Builder()
+                .addCameraFilter { candidates ->
+                    candidates.filter { it == logicalBack }.ifEmpty { candidates }
+                }
+                .requireLensFacing(lensFacing)
+                .build()
+        } else {
+            CameraSelector.Builder().requireLensFacing(lensFacing).build()
+        }
+    }
+
     companion object {
         private const val TAG = "CameraEngine"
+
+        internal fun buildLensPills(minZoom: Float, maxZoom: Float, isBack: Boolean): List<Float> = buildList {
+            if (minZoom <= 0.75f && isBack) add(0.6f)
+            add(1.0f)
+            if (maxZoom >= 2.0f) add(2.0f)
+            if (maxZoom >= 4.0f && isBack) add(4.0f)
+        }
+
+        /**
+         * Returns interleaved (x, y) pairs for Camera2 TonemapCurve.
+         * Positive shadowLift lifts dark midtones smoothly; negative deepens shadows.
+         */
+        internal fun buildShadowLiftTonemapCurve(shadowLift: Float): FloatArray {
+            val lift = shadowLift.coerceIn(-1f, 1f)
+            val xs = floatArrayOf(0f, 0.25f, 0.50f, 0.75f, 1f)
+            val result = FloatArray(xs.size * 2)
+            for (i in xs.indices) {
+                val x = xs[i]
+                // Smooth bump weighted toward shadows (peaks near x = 0.25..0.33)
+                val weight = x * (1f - x) * (1f - x) * 6.75f
+                val y = (x + lift * 0.18f * weight).coerceIn(0f, 1f)
+                result[i * 2] = x
+                result[i * 2 + 1] = y
+            }
+            return result
+        }
     }
 }

@@ -207,6 +207,18 @@ fun ReelPresetsAndHdrSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = CoolTitanium
                     )
+                    if (capabilities.maxResLabel != null || capabilities.supportsLogicalMultiCam || capabilities.supportsBokehSceneMode) {
+                        val extras = buildList {
+                            capabilities.maxResLabel?.let { add(it) }
+                            if (capabilities.supportsLogicalMultiCam) add("Logical Multi-Cam")
+                            if (capabilities.supportsBokehSceneMode) add("Hardware Bokeh")
+                        }.joinToString(" • ")
+                        Text(
+                            text = extras,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SafeGreen
+                        )
+                    }
                     Text(
                         text = "ISO ${capabilities.isoRange.first}–${capabilities.isoRange.last} • " +
                             "Shutter ${formatShutterSpeed(capabilities.shutterNsRange.first)}–${formatShutterSpeed(capabilities.shutterNsRange.last)}",

@@ -341,7 +341,7 @@ fun StudioGalleryScreen(
                     }
                     Text("No Takes in This Project Yet", style = MaterialTheme.typography.titleMedium, color = ChalkWhite)
                     Text(
-                        text = "Capture RAW DNG photos or 4K HDR reels from the camera viewfinder—they will organize here and automatically queue for Wi-Fi Google Drive backup.",
+                        text = "Capture RAW DNG photos or 4K HDR reels from the camera viewfinder. They will organize here and automatically queue for Wi-Fi Google Drive backup.",
                         style = MaterialTheme.typography.bodySmall,
                         color = CoolTitanium
                     )

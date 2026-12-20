@@ -57,7 +57,7 @@ class StudioRepository(
             database.teleprompterScriptDao().insert(
                 TeleprompterScriptEntity(
                     title = "60s Viral Hook Template",
-                    bodyText = "Stop scrolling — here is how I shoot cinema-grade vertical reels right on my phone.\n\n" +
+                    bodyText = "Stop scrolling, here is how I shoot cinema-grade vertical reels right on my phone.\n\n" +
                         "First, lock your shutter to double your frame rate for natural motion blur. Next, enable Focus Peaking so your subject stays tack-sharp even at wide apertures.\n\n" +
                         "Finally, apply a custom extracted 3D LUT so your color grade is consistent from clip one to export. Follow for part two!",
                     wpmSpeed = 140,
