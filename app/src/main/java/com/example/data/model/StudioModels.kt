@@ -138,6 +138,14 @@ data class CameraHardwareCapabilities(
     val availableLensPills: List<Float> = listOf(0.6f, 1.0f, 2.0f)
 )
 
+data class VideoCapabilitySnapshot(
+    val videoSizes: List<android.util.Size> = emptyList(),
+    val fpsRanges: List<android.util.Range<Int>> = emptyList(),
+    val supportsHlg10Bit: Boolean = false,
+    val supportsHdr10Bit: Boolean = false,
+    val supportsTenBit: Boolean = false
+)
+
 data class ManualCameraSettings(
     val isManualShutter: Boolean = false,
     val shutterSpeedNs: Long = 8_333_333L, // 1/120s
