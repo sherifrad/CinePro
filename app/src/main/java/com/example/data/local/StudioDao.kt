@@ -54,6 +54,19 @@ interface MediaTakeDao {
     @Query("UPDATE media_takes SET isFavorite = :favorite WHERE id = :takeId")
     suspend fun setFavorite(takeId: Long, favorite: Boolean)
 
+    @Query(
+        "UPDATE media_takes SET resolution = :resolution, fps = :fps, hdrProfile = :hdrProfile, " +
+            "audioSource = :audioSource, fileSizeBytes = :fileSizeBytes WHERE id = :takeId"
+    )
+    suspend fun updateProbeMetadata(
+        takeId: Long,
+        resolution: String,
+        fps: Int,
+        hdrProfile: String,
+        audioSource: String,
+        fileSizeBytes: Long
+    )
+
     @Query("SELECT * FROM media_takes WHERE id = :takeId LIMIT 1")
     suspend fun getById(takeId: Long): MediaTakeEntity?
 

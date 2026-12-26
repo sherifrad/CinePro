@@ -167,6 +167,17 @@ class StudioRepository(
         }
     }
 
+    suspend fun updateTakeProbeMetadata(take: MediaTakeEntity) {
+        database.mediaTakeDao().updateProbeMetadata(
+            takeId = take.id,
+            resolution = take.resolution,
+            fps = take.fps,
+            hdrProfile = take.hdrProfile,
+            audioSource = take.audioSource,
+            fileSizeBytes = take.fileSizeBytes
+        )
+    }
+
     suspend fun toggleTakeFavorite(takeId: Long, favorite: Boolean) {
         database.mediaTakeDao().setFavorite(takeId, favorite)
     }

@@ -476,11 +476,6 @@ class CameraViewModel(
                     _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
-                    if (result.status == "FAILED") {
-                        postToast("Recording error saved: ${result.errorMessage ?: "error"}")
-                    } else {
-                        postToast("Reel saved to $projectName & queued for Drive backup")
-                    }
                     viewModelScope.launch {
                         val baseEntity = mapCapturedResultToTakeEntity(
                             result = result,
@@ -495,15 +490,28 @@ class CameraViewModel(
                             audioSource = audioMonitorEngine.selectedDeviceLabel()
                         )
                         val probeEngine = mediaProbe
-                        val entity = if (result.status == "OK" && probeEngine != null) {
-                            val probe = withContext(Dispatchers.IO) {
-                                probeEngine.probeVideo(result.mediaUri.toUri())
-                            }
-                            applyProbeToTakeEntity(baseEntity, probe)
+                        val shouldProbe = result.status == "OK" && probeEngine != null
+                        val toastMessage = if (result.status == "FAILED") {
+                            "Recording error saved: ${result.errorMessage ?: "error"}"
                         } else {
-                            baseEntity
+                            "Reel saved to $projectName & queued for Drive backup"
                         }
-                        repository.recordCapturedTake(entity)
+                        persistAndProbeTake(
+                            baseEntity = baseEntity,
+                            shouldProbe = shouldProbe,
+                            record = { repository.recordCapturedTake(it) },
+                            onPersisted = { postToast(toastMessage) },
+                            probe = if (shouldProbe) {
+                                {
+                                    withContext(Dispatchers.IO) {
+                                        probeEngine.probeVideo(result.mediaUri.toUri())
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            updateProbe = { repository.updateTakeProbeMetadata(it) }
+                        )
                     }
                 },
                 onError = { err ->
@@ -575,17 +583,9 @@ class CameraViewModel(
                             audioSource = "None"
                         )
                         val probeEngine = mediaProbe
-                        val entity = if (result.status == "OK" && probeEngine != null) {
-                            val probe = withContext(Dispatchers.IO) {
-                                probeEngine.probePhoto(result.mediaUri.toUri())
-                            }
-                            applyProbeToTakeEntity(baseEntity, probe)
-                        } else {
-                            baseEntity
-                        }
-                        repository.recordCapturedTake(entity)
-                        if (result.status == "FAILED") {
-                            postToast("Recording error saved: ${result.errorMessage ?: "error"}")
+                        val shouldProbe = result.status == "OK" && probeEngine != null
+                        val toastMessage = if (result.status == "FAILED") {
+                            "Recording error saved: ${result.errorMessage ?: "error"}"
                         } else {
                             val label = when {
                                 bakeResult == LutColorEngine.BakeResult.FAILED && result.rawDngUri != null -> "RAW DNG + JPG saved (LUT bake failed)"
@@ -597,8 +597,24 @@ class CameraViewModel(
                                 baked -> "LUT JPG saved"
                                 else -> "Photo saved"
                             }
-                            postToast("$label to $projectName")
+                            "$label to $projectName"
                         }
+                        persistAndProbeTake(
+                            baseEntity = baseEntity,
+                            shouldProbe = shouldProbe,
+                            record = { repository.recordCapturedTake(it) },
+                            onPersisted = { postToast(toastMessage) },
+                            probe = if (shouldProbe) {
+                                {
+                                    withContext(Dispatchers.IO) {
+                                        probeEngine.probePhoto(result.mediaUri.toUri())
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            updateProbe = { repository.updateTakeProbeMetadata(it) }
+                        )
                     }
                 },
                 onError = { err ->
@@ -699,6 +715,30 @@ class CameraViewModel(
             )
         }
 
+        internal suspend fun persistAndProbeTake(
+            baseEntity: MediaTakeEntity,
+            shouldProbe: Boolean,
+            record: suspend (MediaTakeEntity) -> Long,
+            onPersisted: () -> Unit,
+            probe: (suspend () -> MediaProbeResult)?,
+            updateProbe: suspend (MediaTakeEntity) -> Unit
+        ): Long {
+            val takeId = record(baseEntity)
+            onPersisted()
+            if (shouldProbe && probe != null) {
+                val probeResult = runCatching { probe() }
+                    .getOrElse { err ->
+                        MediaProbeResult(
+                            measured = false,
+                            errorMessage = err.message ?: "Probe failed"
+                        )
+                    }
+                val persisted = baseEntity.copy(id = takeId)
+                updateProbe(applyProbeToTakeEntity(persisted, probeResult))
+            }
+            return takeId
+        }
+
         internal fun applyProbeToTakeEntity(
             base: MediaTakeEntity,
             probe: MediaProbeResult
@@ -717,7 +757,11 @@ class CameraViewModel(
                 fps = if (probe.frameRate > 0f) probe.frameRate.roundToInt() else 0,
                 hdrProfile = MediaProbe.hdrLabelFor(probe.colourTransfer),
                 audioSource = if (base.mediaType == "VIDEO") {
-                    MediaProbe.formatAudioSummary(probe.audioChannelCount, probe.audioSampleRate)
+                    MediaProbe.formatAudioSummary(
+                        probe.audioChannelCount,
+                        probe.audioSampleRate,
+                        probe.audioTrackPresent
+                    )
                 } else {
                     "None"
                 },

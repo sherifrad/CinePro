@@ -455,7 +455,11 @@ private fun MediaTakeCard(
                     Text(
                         text = when (take.mediaType) {
                             "RAW_PHOTO" -> "RAW+JPG"
-                            "VIDEO" -> "${take.fps}P ${take.hdrProfile}"
+                            "VIDEO" -> when {
+                                take.hdrProfile == "Unverified" -> "UNVERIFIED"
+                                take.fps <= 0 -> take.hdrProfile
+                                else -> "${take.fps}P ${take.hdrProfile}"
+                            }
                             else -> "PHOTO"
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -566,15 +570,34 @@ private fun TakeInspectorSheet(
                 }
             }
 
+            val requestedParts = buildList {
+                if (take.requestedResolution.isNotBlank()) add(take.requestedResolution)
+                if (take.requestedFps > 0 && take.mediaType == "VIDEO") add("${take.requestedFps}fps")
+                if (take.requestedHdr.isNotBlank()) add(take.requestedHdr)
+            }
+            val recordedParts = buildList {
+                if (take.resolution.isNotBlank()) add(take.resolution)
+                if (take.fps > 0 && take.mediaType == "VIDEO") add("${take.fps}fps")
+                if (take.hdrProfile.isNotBlank()) add(take.hdrProfile)
+            }
             if (
-                take.requestedHdr.isNotBlank() &&
-                take.hdrProfile.isNotBlank() &&
-                take.requestedHdr != take.hdrProfile &&
                 take.hdrProfile != "Unknown" &&
-                take.hdrProfile != "Unverified"
+                take.hdrProfile != "Unverified" &&
+                requestedParts.isNotEmpty() &&
+                recordedParts.isNotEmpty() &&
+                (
+                    take.requestedHdr != take.hdrProfile ||
+                        (
+                            take.mediaType == "VIDEO" &&
+                                (
+                                    take.requestedFps != take.fps ||
+                                        take.requestedResolution != take.resolution
+                                    )
+                            )
+                    )
             ) {
                 Text(
-                    text = "Requested ${take.requestedHdr}, recorded ${take.hdrProfile}",
+                    text = "Requested ${requestedParts.joinToString(" ")}, recorded ${recordedParts.joinToString(" ")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = CinemaAmber
                 )

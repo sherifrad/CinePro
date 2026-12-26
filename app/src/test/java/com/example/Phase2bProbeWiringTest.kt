@@ -2,9 +2,12 @@ package com.example
 
 import android.media.MediaFormat
 import com.example.data.local.MediaTakeEntity
+import com.example.engine.MediaProbe
 import com.example.engine.MediaProbeResult
 import com.example.viewmodel.CameraViewModel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Phase2bProbeWiringTest {
@@ -90,5 +93,116 @@ class Phase2bProbeWiringTest {
     assertEquals("4K", result.requestedResolution)
     assertEquals(60, result.requestedFps)
     assertEquals("HLG 10", result.requestedHdr)
+  }
+
+  @Test
+  fun `persistAndProbeTake runs record then onPersisted then probe then updateProbe`() = runBlocking {
+    val events = mutableListOf<String>()
+    var updated: MediaTakeEntity? = null
+    val takeId = CameraViewModel.persistAndProbeTake(
+      baseEntity = baseTake(),
+      shouldProbe = true,
+      record = {
+        events += "record"
+        42L
+      },
+      onPersisted = { events += "onPersisted" },
+      probe = {
+        events += "probe"
+        MediaProbeResult(
+          width = 3840,
+          height = 2160,
+          frameRate = 60f,
+          colourTransfer = MediaFormat.COLOR_TRANSFER_HLG,
+          audioChannelCount = 2,
+          audioSampleRate = 48000,
+          audioTrackPresent = true,
+          byteSize = 2048L,
+          measured = true
+        )
+      },
+      updateProbe = {
+        events += "updateProbe"
+        updated = it
+      }
+    )
+
+    assertEquals(42L, takeId)
+    assertEquals(listOf("record", "onPersisted", "probe", "updateProbe"), events)
+    val saved = requireNotNull(updated)
+    assertEquals(42L, saved.id)
+    assertEquals("3840x2160", saved.resolution)
+    assertEquals(60, saved.fps)
+    assertEquals("HLG 10", saved.hdrProfile)
+    assertEquals("2ch 48000Hz", saved.audioSource)
+    assertEquals(2048L, saved.fileSizeBytes)
+  }
+
+  @Test
+  fun `persistAndProbeTake still persists and marks unverified when probe throws`() = runBlocking {
+    val events = mutableListOf<String>()
+    var updated: MediaTakeEntity? = null
+    val takeId = CameraViewModel.persistAndProbeTake(
+      baseEntity = baseTake(),
+      shouldProbe = true,
+      record = {
+        events += "record"
+        99L
+      },
+      onPersisted = { events += "onPersisted" },
+      probe = {
+        events += "probe"
+        throw IllegalStateException("probe boom")
+      },
+      updateProbe = {
+        events += "updateProbe"
+        updated = it
+      }
+    )
+
+    assertEquals(99L, takeId)
+    assertTrue(events.contains("record"))
+    assertTrue(events.contains("onPersisted"))
+    assertEquals(listOf("record", "onPersisted", "probe", "updateProbe"), events)
+    val saved = requireNotNull(updated)
+    assertEquals(99L, saved.id)
+    assertEquals("Unverified", saved.resolution)
+    assertEquals(0, saved.fps)
+    assertEquals("Unverified", saved.hdrProfile)
+    assertEquals("Unverified", saved.audioSource)
+  }
+
+  @Test
+  fun `silent video probe maps audio source to none`() {
+    val result = CameraViewModel.applyProbeToTakeEntity(
+      base = baseTake(),
+      probe = MediaProbeResult(
+        width = 1920,
+        height = 1080,
+        frameRate = 30f,
+        colourTransfer = MediaFormat.COLOR_TRANSFER_SDR_VIDEO,
+        audioTrackPresent = false,
+        byteSize = 1000L,
+        measured = true
+      )
+    )
+
+    assertEquals("None", result.audioSource)
+  }
+
+  @Test
+  fun `unrecognised positive colour transfer maps to unknown hdr`() {
+    assertEquals("Unknown", MediaProbe.hdrLabelFor(99))
+    val result = CameraViewModel.applyProbeToTakeEntity(
+      base = baseTake(),
+      probe = MediaProbeResult(
+        width = 1920,
+        height = 1080,
+        colourTransfer = 99,
+        measured = true
+      )
+    )
+
+    assertEquals("Unknown", result.hdrProfile)
   }
 }
