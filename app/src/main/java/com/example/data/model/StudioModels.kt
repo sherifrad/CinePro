@@ -179,6 +179,12 @@ data class VideoCapabilitySnapshot(
     val supportsTenBit: Boolean = false
 )
 
+data class CameraSessionState(
+    val isRecording: Boolean = false,
+    val extensionMode: Int = 0,
+    val manualControlsDisabledReason: String? = null
+)
+
 data class ManualCameraSettings(
     val isManualShutter: Boolean = false,
     val shutterSpeedNs: Long = 8_333_333L, // 1/120s

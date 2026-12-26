@@ -194,6 +194,13 @@ class FrameAnalyzer {
         }
     }
 
+    /**
+     * Resets transient runtime state: 5 state fields (`lastAnalysisTimestamp`,
+     * `recordingActiveFlag`, `thermalThrottledFlag`, `peakingEnabledFlag`,
+     * `zebraEnabledFlag`) and all 6 scratch arrays. The 3 UI-owned flags
+     * (`peakingSensitivityFlag`, `histogramEnabledFlag`, `proHudExpandedFlag`)
+     * are intentionally left for `updateFlags`.
+     */
     fun close() {
         lastAnalysisTimestamp = 0L
         recordingActiveFlag = false

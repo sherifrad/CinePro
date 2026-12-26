@@ -13,6 +13,7 @@ import com.example.data.local.StudioSettings
 import com.example.data.local.TeleprompterScriptEntity
 import com.example.data.model.AudioMonitorState
 import com.example.data.model.CameraHardwareCapabilities
+import com.example.data.model.CameraSessionState
 import com.example.data.model.CaptureMode
 import com.example.data.model.FlashOption
 import com.example.data.model.FocusPeakingColor
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -123,6 +125,7 @@ class CameraViewModel(
     val audioState: StateFlow<AudioMonitorState> = audioMonitorEngine.state
     val rollDegrees: StateFlow<Float> = horizonSensorEngine.rollDegrees
     val thermalWarning: StateFlow<String?> = cameraEngine.thermalWarning
+    val sessionState: StateFlow<CameraSessionState> = cameraEngine.sessionState
 
     private var countdownJob: Job? = null
 
@@ -142,6 +145,15 @@ class CameraViewModel(
                 _recordingDurationMs.value = durationMs
             }
         )
+        viewModelScope.launch {
+            cameraEngine.sessionState.collect { session ->
+                _uiState.update { it.copy(isRecording = session.isRecording) }
+            }
+        }
+    }
+
+    fun unbindCamera() {
+        cameraEngine.unbind()
     }
 
     fun bindCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
@@ -467,13 +479,12 @@ class CameraViewModel(
                     val autoScroll = _uiState.value.showTeleprompter && (activeScript?.autoStartOnRecord == true)
                     _uiState.update {
                         it.copy(
-                            isRecording = true,
                             teleprompterScrolling = if (autoScroll) true else it.teleprompterScrolling
                         )
                     }
                 },
                 onFinalized = { result ->
-                    _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    _uiState.update { it.copy(teleprompterScrolling = false) }
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     viewModelScope.launch {
@@ -517,7 +528,7 @@ class CameraViewModel(
                     }
                 },
                 onError = { err ->
-                    _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    _uiState.update { it.copy(teleprompterScrolling = false) }
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     postToast(err)
@@ -640,7 +651,7 @@ class CameraViewModel(
 
     private fun stopVideoRecording(hasAudioPermission: Boolean) {
         cameraEngine.stopVideoRecording()
-        _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+        _uiState.update { it.copy(teleprompterScrolling = false) }
         audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
     }
 

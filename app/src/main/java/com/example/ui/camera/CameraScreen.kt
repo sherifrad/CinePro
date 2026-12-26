@@ -141,6 +141,7 @@ fun CameraScreen(
     val latestTake by viewModel.latestTake.collectAsStateWithLifecycle()
     val luts by viewModel.lutProfiles.collectAsStateWithLifecycle()
     val scripts by viewModel.scripts.collectAsStateWithLifecycle()
+    val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -184,6 +185,10 @@ fun CameraScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.stopSensorsAndAudio()
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        onDispose { viewModel.unbindCamera() }
     }
 
     if (!hasCameraPermission) {
@@ -728,7 +733,8 @@ fun CameraScreen(
                 onToggleZebra = viewModel::toggleZebra,
                 onToggleHistogram = viewModel::toggleHistogram,
                 onSelectLut = { id -> viewModel.applyLut(id) },
-                onLutIntensityChange = viewModel::setLutIntensity
+                onLutIntensityChange = viewModel::setLutIntensity,
+                manualControlsDisabledReason = sessionState.manualControlsDisabledReason
             )
 
             // Lens zoom pills + PRO toggle + Color Lab shortcut
