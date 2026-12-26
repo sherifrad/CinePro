@@ -54,6 +54,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.example.data.model.CameraHardwareCapabilities
+import com.example.data.model.CameraSessionState
 import com.example.data.model.CaptureMode
 import com.example.data.model.FlashOption
 import com.example.data.model.HdrProfile
@@ -68,10 +69,12 @@ import com.example.security.InputSanitizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,7 +99,7 @@ data class CapturedMediaResult(
 
 class CameraEngine(private val context: Context) {
     private val capabilityReader = CameraCapabilityReader()
-    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -112,6 +115,16 @@ class CameraEngine(private val context: Context) {
 
     private val _thermalWarning = MutableStateFlow<String?>(null)
     val thermalWarning: StateFlow<String?> = _thermalWarning.asStateFlow()
+
+    private val _sessionState = MutableStateFlow(CameraSessionState())
+    val sessionState: StateFlow<CameraSessionState> = _sessionState.asStateFlow()
+
+    internal fun ensureAnalysisExecutor(): ExecutorService {
+        if (analysisExecutor.isShutdown || analysisExecutor.isTerminated) {
+            analysisExecutor = Executors.newSingleThreadExecutor()
+        }
+        return analysisExecutor
+    }
 
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private var thermalListenerRegistered = false
@@ -255,10 +268,14 @@ class CameraEngine(private val context: Context) {
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .apply {
-                        setAnalyzer(analysisExecutor) { proxy ->
+                        setAnalyzer(ensureAnalysisExecutor()) { proxy ->
                             frameAnalyzer.analyze(proxy, telemetryForwarder)
                         }
                     }
+
+                var analyzerAttached = false
+                var dynamicRangeLabel = "SDR"
+                var fpsRangeLabel = ""
 
                 provider.unbindAll()
 
@@ -275,8 +292,14 @@ class CameraEngine(private val context: Context) {
                         .setAspectRatio(aspectRatioFor(preset.aspect))
                         .build()
 
+                    val targetDynamicRange = selectDynamicRange(videoSnapshot, hdrProfile)
+                    dynamicRangeLabel = when (targetDynamicRange) {
+                        DynamicRange.HLG_10_BIT -> "HLG 10"
+                        DynamicRange.HDR10_10_BIT -> "HDR10"
+                        else -> "SDR"
+                    }
                     val videoBuilder = VideoCapture.Builder(recorder)
-                        .setDynamicRange(selectDynamicRange(videoSnapshot, hdrProfile))
+                        .setDynamicRange(targetDynamicRange)
 
                     selectBestFpsRange(
                         videoSnapshot.fpsRanges,
@@ -284,29 +307,36 @@ class CameraEngine(private val context: Context) {
                         mode == CaptureMode.SLOW_MO
                     )?.let { fpsRange ->
                         videoBuilder.setTargetFrameRate(fpsRange)
+                        fpsRangeLabel = "${fpsRange.lower}-${fpsRange.upper} fps"
                     }
 
                     videoCapture = videoBuilder.build()
                     imageCapture = null
 
                     camera = try {
-                        provider.bindToLifecycle(
+                        val bound = provider.bindToLifecycle(
                             lifecycleOwner,
                             selector,
                             preview,
                             videoCapture,
                             analyzer
                         )
+                        analyzerAttached = true
+                        bound
                     } catch (videoErr: Exception) {
                         Log.w(TAG, "VideoCapture+Analyzer bind fallback to Preview+VideoCapture: ${videoErr.message}")
                         provider.unbindAll()
                         try {
-                            provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                            val bound = provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                            analyzerAttached = false
+                            bound
                         } catch (videoOnlyErr: Exception) {
                             Log.w(TAG, "VideoCapture unavailable; fallback to Preview+Analyzer: ${videoOnlyErr.message}")
                             videoCapture = null
                             provider.unbindAll()
-                            provider.bindToLifecycle(lifecycleOwner, selector, preview, analyzer)
+                            val bound = provider.bindToLifecycle(lifecycleOwner, selector, preview, analyzer)
+                            analyzerAttached = true
+                            bound
                         }
                     }
                 } else {
@@ -351,20 +381,24 @@ class CameraEngine(private val context: Context) {
                     // Per CameraX Extensions rules: drop ImageAnalysis when a vendor extension selector is active.
                     camera = try {
                         if (activeExtMode != ExtensionMode.NONE) {
-                            provider.bindToLifecycle(
+                            val bound = provider.bindToLifecycle(
                                 lifecycleOwner,
                                 bindSelector,
                                 preview,
                                 imageCapture
                             )
+                            analyzerAttached = false
+                            bound
                         } else {
-                            provider.bindToLifecycle(
+                            val bound = provider.bindToLifecycle(
                                 lifecycleOwner,
                                 selector,
                                 preview,
                                 imageCapture,
                                 analyzer
                             )
+                            analyzerAttached = true
+                            bound
                         }
                     } catch (photoErr: Exception) {
                         Log.w(TAG, "Photo bind failed (ext=$activeExtMode); retrying standard JPEG: ${photoErr.message}")
@@ -374,13 +408,15 @@ class CameraEngine(private val context: Context) {
                             .setFlashMode(mapFlashMode(flashOption))
                             .build()
                         imageCapture = fallbackCapture
-                        provider.bindToLifecycle(
+                        val bound = provider.bindToLifecycle(
                             lifecycleOwner,
                             selector,
                             preview,
                             fallbackCapture,
                             analyzer
                         )
+                        analyzerAttached = true
+                        bound
                     }
                 }
 
@@ -392,6 +428,17 @@ class CameraEngine(private val context: Context) {
                         applyManualControls(manualSettings, caps)
                     }
                 }
+
+                _sessionState.value = CameraSessionState(
+                    isBound = camera != null,
+                    isRecording = activeRecording != null,
+                    extensionMode = activeExtMode,
+                    extensionLabel = extensionLabelFor(activeExtMode),
+                    dynamicRangeLabel = dynamicRangeLabel,
+                    fpsRangeLabel = fpsRangeLabel,
+                    analyzerAttached = analyzerAttached,
+                    manualControlsDisabledReason = manualControlsDisabledReasonFor(activeExtMode)
+                )
             } catch (e: Exception) {
                 Log.e(TAG, "Camera bind failed", e)
                 onError("Camera unavailable: ${e.localizedMessage ?: "Check camera permissions."}")
@@ -468,6 +515,7 @@ class CameraEngine(private val context: Context) {
     @OptIn(ExperimentalCamera2Interop::class)
     fun applyManualControls(settings: ManualCameraSettings, caps: CameraHardwareCapabilities) {
         updateAnalyzerFlags(settings)
+        if (_sessionState.value.extensionMode != ExtensionMode.NONE) return
         val boundCamera = camera ?: return
         try {
             val c2Control = Camera2CameraControl.from(boundCamera.cameraControl)
@@ -773,6 +821,7 @@ class CameraEngine(private val context: Context) {
             when (event) {
                 is VideoRecordEvent.Start -> {
                     frameAnalyzer.setRecordingActive(true)
+                    _sessionState.update { it.copy(isRecording = true) }
                     onStarted()
                 }
                 is VideoRecordEvent.Status -> {
@@ -785,6 +834,7 @@ class CameraEngine(private val context: Context) {
                 is VideoRecordEvent.Finalize -> {
                     frameAnalyzer.setRecordingActive(false)
                     activeRecording = null
+                    _sessionState.update { it.copy(isRecording = false) }
                     val outputUri = event.outputResults.outputUri
                     val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
                     if (event.hasError()) {
@@ -834,6 +884,7 @@ class CameraEngine(private val context: Context) {
         frameAnalyzer.setRecordingActive(false)
         activeRecording?.stop()
         activeRecording = null
+        _sessionState.update { it.copy(isRecording = false) }
     }
 
     private fun kelvinToRggbGains(kelvin: Int): RggbChannelVector {
@@ -855,10 +906,18 @@ class CameraEngine(private val context: Context) {
         FlashOption.ON, FlashOption.TORCH -> ImageCapture.FLASH_MODE_ON
     }
 
+    fun unbind() {
+        cameraProvider?.unbindAll()
+        camera = null
+        imageCapture = null
+        videoCapture = null
+        _sessionState.value = CameraSessionState()
+    }
+
     fun release() {
         stopVideoRecording()
         stopThermalMonitoring()
-        cameraProvider?.unbindAll()
+        unbind()
         analysisExecutor.shutdown()
     }
 
@@ -892,6 +951,21 @@ class CameraEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "CameraEngine"
+
+        internal fun extensionLabelFor(mode: Int): String = when (mode) {
+            ExtensionMode.NIGHT -> "NIGHT"
+            ExtensionMode.BOKEH -> "BOKEH"
+            ExtensionMode.HDR -> "HDR"
+            ExtensionMode.AUTO -> "AUTO"
+            else -> "NONE"
+        }
+
+        internal fun manualControlsDisabledReasonFor(extensionMode: Int): String? =
+            if (extensionMode == ExtensionMode.NONE) {
+                null
+            } else {
+                "Manual dials disabled during ${extensionLabelFor(extensionMode)} extension mode"
+            }
 
         internal fun shouldMaximizePhotoQuality(mode: CaptureMode, highResEnabled: Boolean): Boolean =
             mode == CaptureMode.NIGHT || mode == CaptureMode.PORTRAIT || (mode == CaptureMode.PHOTO && highResEnabled)

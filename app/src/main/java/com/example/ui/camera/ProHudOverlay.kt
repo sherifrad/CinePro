@@ -152,6 +152,7 @@ fun ProHudDock(
     onToggleHistogram: () -> Unit,
     onSelectLut: (Long?) -> Unit,
     onLutIntensityChange: (Float) -> Unit,
+    manualControlsDisabledReason: String? = null,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -242,17 +243,28 @@ fun ProHudDock(
                         val normalized = ((ln(manualSettings.shutterSpeedNs.coerceIn(minNs, maxNs).toDouble()) - logMin) /
                             (logMax - logMin).coerceAtLeast(0.01)).toFloat().coerceIn(0f, 1f)
 
-                        ProDialRow(
-                            title = "SHUTTER SPEED",
-                            readout = if (manualSettings.isManualShutter) formatShutterSpeed(manualSettings.shutterSpeedNs) else "AUTO",
-                            hint = "180° rule: $shutterAngleHint",
-                            value = normalized,
-                            onValueChange = { frac ->
-                                val ns = Math.exp(logMin + frac * (logMax - logMin)).toLong()
-                                onShutterChange(ns)
-                            },
-                            onAutoClick = { onResetAuto(ProParameter.SHUTTER) }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (manualControlsDisabledReason != null) {
+                                Text(
+                                    text = manualControlsDisabledReason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinemaAmber,
+                                    modifier = Modifier.testTag("manual_controls_disabled_reason")
+                                )
+                            }
+                            ProDialRow(
+                                title = "SHUTTER SPEED",
+                                readout = if (manualSettings.isManualShutter) formatShutterSpeed(manualSettings.shutterSpeedNs) else "AUTO",
+                                hint = "180° rule: $shutterAngleHint",
+                                value = normalized,
+                                onValueChange = { frac ->
+                                    val ns = Math.exp(logMin + frac * (logMax - logMin)).toLong()
+                                    onShutterChange(ns)
+                                },
+                                onAutoClick = { onResetAuto(ProParameter.SHUTTER) },
+                                enabled = manualControlsDisabledReason == null
+                            )
+                        }
                     }
 
                     ProParameter.ISO -> {
@@ -260,50 +272,83 @@ fun ProHudDock(
                         val maxIso = capabilities.isoRange.last.toFloat()
                         val normalized = ((manualSettings.isoValue - minIso) / (maxIso - minIso).coerceAtLeast(1f))
                             .coerceIn(0f, 1f)
-                        ProDialRow(
-                            title = "ISO SENSITIVITY",
-                            readout = if (manualSettings.isManualIso) "ISO ${manualSettings.isoValue}" else "AUTO",
-                            hint = "Range ${capabilities.isoRange.first}–${capabilities.isoRange.last}",
-                            value = normalized,
-                            onValueChange = { frac ->
-                                val iso = (minIso + frac * (maxIso - minIso)).toInt()
-                                val snapped = ((iso + 25) / 50) * 50
-                                onIsoChange(snapped.coerceIn(capabilities.isoRange.first, capabilities.isoRange.last))
-                            },
-                            onAutoClick = { onResetAuto(ProParameter.ISO) }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (manualControlsDisabledReason != null) {
+                                Text(
+                                    text = manualControlsDisabledReason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinemaAmber,
+                                    modifier = Modifier.testTag("manual_controls_disabled_reason")
+                                )
+                            }
+                            ProDialRow(
+                                title = "ISO SENSITIVITY",
+                                readout = if (manualSettings.isManualIso) "ISO ${manualSettings.isoValue}" else "AUTO",
+                                hint = "Range ${capabilities.isoRange.first}–${capabilities.isoRange.last}",
+                                value = normalized,
+                                onValueChange = { frac ->
+                                    val iso = (minIso + frac * (maxIso - minIso)).toInt()
+                                    val snapped = ((iso + 25) / 50) * 50
+                                    onIsoChange(snapped.coerceIn(capabilities.isoRange.first, capabilities.isoRange.last))
+                                },
+                                onAutoClick = { onResetAuto(ProParameter.ISO) },
+                                enabled = manualControlsDisabledReason == null
+                            )
+                        }
                     }
 
                     ProParameter.FOCUS -> {
-                        ProDialRow(
-                            title = "MANUAL FOCUS",
-                            readout = if (manualSettings.isManualFocus) {
-                                when {
-                                    manualSettings.focusDistanceNormalized < 0.08f -> "∞ INF"
-                                    manualSettings.focusDistanceNormalized > 0.90f -> "MACRO"
-                                    else -> String.format(java.util.Locale.US, "%.2f D", manualSettings.focusDistanceNormalized * capabilities.minFocusDistance)
-                                }
-                            } else "CONTINUOUS AF",
-                            hint = if (manualSettings.focusPeakingEnabled) "Peaking Active" else "Tip: Enable PEAK",
-                            value = manualSettings.focusDistanceNormalized,
-                            onValueChange = onFocusChange,
-                            onAutoClick = { onResetAuto(ProParameter.FOCUS) }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (manualControlsDisabledReason != null) {
+                                Text(
+                                    text = manualControlsDisabledReason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinemaAmber,
+                                    modifier = Modifier.testTag("manual_controls_disabled_reason")
+                                )
+                            }
+                            ProDialRow(
+                                title = "MANUAL FOCUS",
+                                readout = if (manualSettings.isManualFocus) {
+                                    when {
+                                        manualSettings.focusDistanceNormalized < 0.08f -> "∞ INF"
+                                        manualSettings.focusDistanceNormalized > 0.90f -> "MACRO"
+                                        else -> String.format(java.util.Locale.US, "%.2f D", manualSettings.focusDistanceNormalized * capabilities.minFocusDistance)
+                                    }
+                                } else "CONTINUOUS AF",
+                                hint = if (manualSettings.focusPeakingEnabled) "Peaking Active" else "Tip: Enable PEAK",
+                                value = manualSettings.focusDistanceNormalized,
+                                onValueChange = onFocusChange,
+                                onAutoClick = { onResetAuto(ProParameter.FOCUS) },
+                                enabled = manualControlsDisabledReason == null
+                            )
+                        }
                     }
 
                     ProParameter.WB -> {
                         val norm = ((manualSettings.whiteBalanceKelvin - 2600f) / 6400f).coerceIn(0f, 1f)
-                        ProDialRow(
-                            title = "WHITE BALANCE",
-                            readout = if (manualSettings.isManualWb) "${manualSettings.whiteBalanceKelvin}K" else "AUTO WB",
-                            hint = "2600K Tungsten to 9000K Shade",
-                            value = norm,
-                            onValueChange = { frac ->
-                                val k = (2600 + (frac * 6400)).toInt()
-                                onWbChange((k / 100) * 100)
-                            },
-                            onAutoClick = { onResetAuto(ProParameter.WB) }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (manualControlsDisabledReason != null) {
+                                Text(
+                                    text = manualControlsDisabledReason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinemaAmber,
+                                    modifier = Modifier.testTag("manual_controls_disabled_reason")
+                                )
+                            }
+                            ProDialRow(
+                                title = "WHITE BALANCE",
+                                readout = if (manualSettings.isManualWb) "${manualSettings.whiteBalanceKelvin}K" else "AUTO WB",
+                                hint = "2600K Tungsten to 9000K Shade",
+                                value = norm,
+                                onValueChange = { frac ->
+                                    val k = (2600 + (frac * 6400)).toInt()
+                                    onWbChange((k / 100) * 100)
+                                },
+                                onAutoClick = { onResetAuto(ProParameter.WB) },
+                                enabled = manualControlsDisabledReason == null
+                            )
+                        }
                     }
 
                     ProParameter.PEAKING -> {
@@ -454,8 +499,11 @@ private fun ProDialRow(
     hint: String,
     value: Float,
     onValueChange: (Float) -> Unit,
-    onAutoClick: () -> Unit
+    onAutoClick: () -> Unit,
+    enabled: Boolean = true
 ) {
+    val labelColor = if (enabled) CoolTitanium else CoolTitanium.copy(alpha = 0.45f)
+    val readoutColor = if (enabled) CinemaAmber else CinemaAmber.copy(alpha = 0.45f)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -466,30 +514,30 @@ private fun ProDialRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(text = title, style = MaterialTheme.typography.labelSmall, color = CoolTitanium)
+                Text(text = title, style = MaterialTheme.typography.labelSmall, color = labelColor)
                 Text(
                     text = readout,
                     style = MaterialTheme.typography.labelLarge,
-                    color = CinemaAmber
+                    color = readoutColor
                 )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(text = hint, style = MaterialTheme.typography.labelSmall, color = CoolTitanium)
+                Text(text = hint, style = MaterialTheme.typography.labelSmall, color = labelColor)
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = OpticalBlack.copy(alpha = 0.7f),
                     border = BorderStroke(1.dp, HairlineOptical),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clickable { onAutoClick() }
+                        .clickable(enabled = enabled) { onAutoClick() }
                 ) {
                     Text(
                         text = "AUTO",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ChalkWhite,
+                        color = if (enabled) ChalkWhite else CoolTitanium.copy(alpha = 0.5f),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -519,6 +567,7 @@ private fun ProDialRow(
                 value = value,
                 onValueChange = onValueChange,
                 modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
                 colors = SliderDefaults.colors(
                     thumbColor = CinemaAmber,
                     activeTrackColor = CinemaAmber,

@@ -13,6 +13,7 @@ import com.example.data.local.StudioSettings
 import com.example.data.local.TeleprompterScriptEntity
 import com.example.data.model.AudioMonitorState
 import com.example.data.model.CameraHardwareCapabilities
+import com.example.data.model.CameraSessionState
 import com.example.data.model.CaptureMode
 import com.example.data.model.FlashOption
 import com.example.data.model.FocusPeakingColor
@@ -123,6 +124,7 @@ class CameraViewModel(
     val audioState: StateFlow<AudioMonitorState> = audioMonitorEngine.state
     val rollDegrees: StateFlow<Float> = horizonSensorEngine.rollDegrees
     val thermalWarning: StateFlow<String?> = cameraEngine.thermalWarning
+    val sessionState: StateFlow<CameraSessionState> = cameraEngine.sessionState
 
     private var countdownJob: Job? = null
 
@@ -142,6 +144,10 @@ class CameraViewModel(
                 _recordingDurationMs.value = durationMs
             }
         )
+    }
+
+    fun unbindCamera() {
+        cameraEngine.unbind()
     }
 
     fun bindCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {

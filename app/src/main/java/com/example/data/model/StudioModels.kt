@@ -179,6 +179,17 @@ data class VideoCapabilitySnapshot(
     val supportsTenBit: Boolean = false
 )
 
+data class CameraSessionState(
+    val isBound: Boolean = false,
+    val isRecording: Boolean = false,
+    val extensionMode: Int = 0,
+    val extensionLabel: String = "NONE",
+    val dynamicRangeLabel: String = "SDR",
+    val fpsRangeLabel: String = "",
+    val analyzerAttached: Boolean = false,
+    val manualControlsDisabledReason: String? = null
+)
+
 data class ManualCameraSettings(
     val isManualShutter: Boolean = false,
     val shutterSpeedNs: Long = 8_333_333L, // 1/120s
