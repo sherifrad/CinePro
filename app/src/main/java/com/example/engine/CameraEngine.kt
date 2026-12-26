@@ -372,22 +372,20 @@ class CameraEngine(private val context: Context) {
                             val sdrQualities = videoCaps.getSupportedQualities(DynamicRange.SDR)
                             val hlgQualities = videoCaps.getSupportedQualities(DynamicRange.HLG_10_BIT)
                             val hdr10Qualities = videoCaps.getSupportedQualities(DynamicRange.HDR10_10_BIT)
-                            val sdrProfiles = sdrQualities.flatMap { quality ->
-                                videoCaps.getProfiles(quality, DynamicRange.SDR)?.videoProfiles.orEmpty()
+                            val sdrResolutions = sdrQualities.mapNotNull { quality ->
+                                videoCaps.getResolution(quality, DynamicRange.SDR)
                             }
-                            val sizes16x9 = sdrProfiles
-                                .map { it.resolution }
+                            val sizes16x9 = sdrResolutions
                                 .filter { maxOf(it.width, it.height) * 9 == minOf(it.width, it.height) * 16 }
                                 .distinct()
                                 .joinToString(",") { "${it.width}x${it.height}" }
-                            val fps = sdrProfiles.map { it.frameRate }.distinct().sorted().joinToString(",")
                             val cameraId = Camera2CameraInfo.from(bound.cameraInfo).cameraId
                             Log.i(
                                 TAG,
                                 "Video bind requested: preset=${preset.id} requested=${preset.resolutionLabel}@${preset.targetFps}fps/${hdrProfile.shortBadge} " +
                                     "cameraId=$cameraId actuallyAttachedAnalyzer=$actuallyAttachedAnalyzer " +
                                     "sdr=$sdrQualities hlg=$hlgQualities hdr10=$hdr10Qualities " +
-                                    "sizes16x9=[$sizes16x9] fps=[$fps] " +
+                                    "sizes16x9=[$sizes16x9] " +
                                     "targetDr=$targetDynamicRange targetFps=$targetFpsRange bitrate=${preset.bitrateBitsPerSecond}"
                             )
                         }

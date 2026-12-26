@@ -224,8 +224,8 @@ class Phase4SessionStateTest {
     }
 
     private class FakeImageProxy(
-        private val width: Int,
-        private val height: Int,
+        override val width: Int,
+        override val height: Int,
         private val planes: Array<ImageProxy.PlaneProxy>
     ) : ImageProxy {
         var closed = false
@@ -235,15 +235,11 @@ class Phase4SessionStateTest {
             closed = true
         }
 
-        override fun getCropRect(): Rect = Rect(0, 0, width, height)
+        override val cropRect: Rect = Rect(0, 0, width, height)
 
         override fun setCropRect(rect: Rect?) = Unit
 
-        override fun getFormat(): Int = ImageFormat.YUV_420_888
-
-        override fun getHeight(): Int = height
-
-        override fun getWidth(): Int = width
+        override val format: Int = ImageFormat.YUV_420_888
 
         override fun getPlanes(): Array<ImageProxy.PlaneProxy> = planes
 
@@ -258,12 +254,8 @@ class Phase4SessionStateTest {
     }
 
     private class FakePlane(
-        private val data: ByteBuffer,
-        private val stride: Int,
-        private val pixelStep: Int = 1
-    ) : ImageProxy.PlaneProxy {
-        override fun getRowStride(): Int = stride
-        override fun getPixelStride(): Int = pixelStep
-        override fun getBuffer(): ByteBuffer = data
-    }
+        override val buffer: ByteBuffer,
+        override val rowStride: Int,
+        override val pixelStride: Int = 1
+    ) : ImageProxy.PlaneProxy
 }
