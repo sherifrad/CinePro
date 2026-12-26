@@ -534,19 +534,20 @@ class CameraViewModel(
                 onCaptured = { result ->
                     viewModelScope.launch {
                         val activeLut = lutProfiles.value.firstOrNull { it.id == state.activeLutId }
-                        val baked = if (result.status != "FAILED" && activeLut != null && lutColorEngine != null &&
+                        val bakeResult = if (result.status != "FAILED" && activeLut != null && lutColorEngine != null &&
                             state.lutIntensity > 0.02f && result.mimeType == "image/jpeg"
                         ) {
                             runCatching {
-                                lutColorEngine.bakeLutIntoImageUri(
+                                lutColorEngine.bakeLutIntoImageUriDetailed(
                                     imageUri = result.mediaUri.toUri(),
                                     colorMatrixCsv = activeLut.colorMatrixCsv,
                                     intensity = state.lutIntensity
                                 )
-                            }.getOrDefault(false)
+                            }.getOrDefault(LutColorEngine.BakeResult.FAILED)
                         } else {
-                            false
+                            LutColorEngine.BakeResult.NO_OP
                         }
+                        val baked = bakeResult == LutColorEngine.BakeResult.APPLIED
                         repository.recordCapturedTake(
                             mapCapturedResultToTakeEntity(
                                 result = result,
@@ -557,7 +558,7 @@ class CameraViewModel(
                                 iso = isoVal,
                                 shutterDisplay = shutterLabel,
                                 lensLabel = lensLabel,
-                                lutName = activeLutName,
+                                lutName = if (baked) activeLutName else "Rec.709 Natural",
                                 audioSource = "None"
                             )
                         )
@@ -565,6 +566,10 @@ class CameraViewModel(
                             postToast("Recording error saved: ${result.errorMessage ?: "error"}")
                         } else {
                             val label = when {
+                                bakeResult == LutColorEngine.BakeResult.FAILED && result.rawDngUri != null -> "RAW DNG + JPG saved (LUT bake failed)"
+                                bakeResult == LutColorEngine.BakeResult.FAILED -> "Photo saved (LUT bake failed)"
+                                bakeResult == LutColorEngine.BakeResult.SKIPPED_RESOLUTION && result.rawDngUri != null -> "RAW DNG + JPG saved (LUT not baked at this resolution)"
+                                bakeResult == LutColorEngine.BakeResult.SKIPPED_RESOLUTION -> "Photo saved (LUT not baked at this resolution)"
                                 result.rawDngUri != null && baked -> "RAW DNG + LUT JPG saved"
                                 result.rawDngUri != null -> "RAW DNG + JPG saved"
                                 baked -> "LUT JPG saved"

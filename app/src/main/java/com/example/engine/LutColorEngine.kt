@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -29,6 +30,13 @@ data class ExtractedGradeSummary(
 )
 
 class LutColorEngine(private val context: Context) {
+
+    enum class BakeResult {
+        APPLIED,
+        NO_OP,
+        SKIPPED_RESOLUTION,
+        FAILED
+    }
 
     private fun lutsDirectory(): File = File(context.filesDir, "luts").apply { mkdirs() }
 
@@ -343,30 +351,103 @@ class LutColorEngine(private val context: Context) {
         }
 
     /**
-     * Bakes the active ColorMatrix LUT into the saved JPEG at the target URI while leaving
-     * any companion RAW .dng untouched. Returns true if the JPEG was successfully graded.
+     * Safe LUT bake into a saved JPEG:
+     * - rejects files over 24 MP from bounds only, before allocating any bitmap
+     * - decodes and grades only after the resolution guard passes
+     * - compresses to a verified temp file in cacheDir before touching the destination
+     * - preserves EXIF orientation, GPS and key capture metadata from the source image
+     * - fails closed and leaves the original file untouched if EXIF preservation fails
      */
-    suspend fun bakeLutIntoImageUri(
+    suspend fun bakeLutIntoImageUriDetailed(
         imageUri: Uri,
         colorMatrixCsv: String,
-        intensity: Float
-    ): Boolean = withContext(Dispatchers.Default) {
-        if (intensity <= 0.02f) return@withContext false
-        val matrixValues = parseColorMatrix(colorMatrixCsv, intensity)
-        val source = context.contentResolver.openInputStream(imageUri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
-        } ?: return@withContext false
+        intensity: Float,
+        maxPixels: Long = MAX_BAKE_PIXELS
+    ): BakeResult = withContext(Dispatchers.Default) {
+        if (intensity <= 0.02f) return@withContext BakeResult.NO_OP
+        val resolver = context.contentResolver
 
-        val graded = bakeColorMatrixToBitmap(source, matrixValues)
-        try {
-            val wrote = context.contentResolver.openOutputStream(imageUri, "wt")?.use { out ->
-                graded.compress(Bitmap.CompressFormat.JPEG, 95, out)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val boundsRead = runCatching {
+            resolver.openInputStream(imageUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+                true
             } ?: false
-            wrote
+        }.getOrDefault(false)
+        if (!boundsRead || bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return@withContext BakeResult.FAILED
+        }
+        if (!isWithinBakeLimit(bounds.outWidth, bounds.outHeight, maxPixels)) {
+            return@withContext BakeResult.SKIPPED_RESOLUTION
+        }
+
+        val matrixValues = parseColorMatrix(colorMatrixCsv, intensity)
+        val source = runCatching {
+            resolver.openInputStream(imageUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull() ?: return@withContext BakeResult.FAILED
+
+        val graded = try {
+            bakeColorMatrixToBitmap(source, matrixValues)
+        } catch (t: Throwable) {
+            if (!source.isRecycled) source.recycle()
+            return@withContext BakeResult.FAILED
+        }
+
+        val tempFile = try {
+            File.createTempFile("lut_bake_", ".jpg", context.cacheDir)
+        } catch (t: Throwable) {
+            if (graded !== source && !graded.isRecycled) graded.recycle()
+            if (!source.isRecycled) source.recycle()
+            return@withContext BakeResult.FAILED
+        }
+
+        try {
+            val compressed = tempFile.outputStream().buffered().use { out ->
+                graded.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            }
+            if (!compressed || tempFile.length() <= 0L) {
+                return@withContext BakeResult.FAILED
+            }
+
+            if (!preserveExifMetadata(imageUri, tempFile)) {
+                return@withContext BakeResult.FAILED
+            }
+
+            val wrote = runCatching {
+                resolver.openOutputStream(imageUri, "wt")?.use { out ->
+                    tempFile.inputStream().buffered().use { input ->
+                        input.copyTo(out)
+                    }
+                    true
+                } ?: false
+            }.getOrDefault(false)
+            if (wrote) BakeResult.APPLIED else BakeResult.FAILED
+        } catch (t: Throwable) {
+            BakeResult.FAILED
         } finally {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
             if (graded !== source && !graded.isRecycled) graded.recycle()
             if (!source.isRecycled) source.recycle()
         }
+    }
+
+    private fun preserveExifMetadata(sourceUri: Uri, targetFile: File): Boolean {
+        return runCatching {
+            val sourceExif = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                ExifInterface(stream)
+            } ?: return false
+            val targetExif = ExifInterface(targetFile.absolutePath)
+            for (tag in PRESERVED_EXIF_TAGS) {
+                val value = sourceExif.getAttribute(tag)
+                if (!value.isNullOrBlank()) {
+                    targetExif.setAttribute(tag, value)
+                }
+            }
+            targetExif.saveAttributes()
+            true
+        }.getOrDefault(false)
     }
 
     fun deleteConfinedCubeFile(cubeFilePath: String?) {
@@ -493,6 +574,39 @@ class LutColorEngine(private val context: Context) {
         const val MIN_LUT_3D_SIZE = 2
         const val MAX_LUT_3D_SIZE = 65
         const val MAX_LUT_ENTRIES = 65 * 65 * 65
+        const val MAX_BAKE_PIXELS = 24_000_000L // 24 MP guard (~288 MB peak at 12 B/px)
+
+        private val PRESERVED_EXIF_TAGS = listOf(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.TAG_DATETIME,
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_DATETIME_DIGITIZED,
+            ExifInterface.TAG_MAKE,
+            ExifInterface.TAG_MODEL,
+            ExifInterface.TAG_EXPOSURE_TIME,
+            ExifInterface.TAG_F_NUMBER,
+            @Suppress("DEPRECATION")
+            ExifInterface.TAG_ISO_SPEED_RATINGS,
+            ExifInterface.TAG_FOCAL_LENGTH,
+            ExifInterface.TAG_FLASH,
+            ExifInterface.TAG_WHITE_BALANCE,
+            ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+            ExifInterface.TAG_METERING_MODE,
+            ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_GPS_LATITUDE_REF,
+            ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF,
+            ExifInterface.TAG_GPS_ALTITUDE,
+            ExifInterface.TAG_GPS_ALTITUDE_REF,
+            ExifInterface.TAG_GPS_TIMESTAMP,
+            ExifInterface.TAG_GPS_DATESTAMP
+        )
+
+        internal fun isWithinBakeLimit(
+            width: Int,
+            height: Int,
+            maxPixels: Long = MAX_BAKE_PIXELS
+        ): Boolean = width > 0 && height > 0 && width.toLong() * height.toLong() <= maxPixels
 
         fun parseColorMatrix(csv: String, intensity: Float): FloatArray {
             val identity = floatArrayOf(
