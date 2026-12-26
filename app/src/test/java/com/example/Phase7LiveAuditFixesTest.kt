@@ -1,9 +1,11 @@
 package com.example
 
+import com.example.data.model.HdrProfile
 import com.example.data.model.ManualCameraSettings
 import com.example.data.model.ReelPresets
 import com.example.engine.CameraEngine
 import com.example.engine.CapturedMediaResult
+import com.example.ui.camera.effectiveHdrBadge
 import com.example.ui.camera.hdrUnavailableReason
 import com.example.viewmodel.CameraUiState
 import com.example.viewmodel.CameraViewModel
@@ -144,5 +146,13 @@ class Phase7LiveAuditFixesTest {
         assertNull(hdrUnavailableReason(is10Bit = true, supports10BitHdr = true))
         assertNull(hdrUnavailableReason(is10Bit = false, supports10BitHdr = false))
         assertNull(hdrUnavailableReason(is10Bit = false, supports10BitHdr = true))
+    }
+
+    @Test
+    fun `effectiveHdrBadge shows SDR fallback when 10-bit HDR is unsupported`() {
+        assertEquals("HDR10 → SDR", effectiveHdrBadge(HdrProfile.HDR10_CINEMA, supports10BitHdr = false))
+        assertEquals("HLG 10 → SDR", effectiveHdrBadge(HdrProfile.HLG_10BIT, supports10BitHdr = false))
+        assertEquals("HDR10", effectiveHdrBadge(HdrProfile.HDR10_CINEMA, supports10BitHdr = true))
+        assertEquals("SDR", effectiveHdrBadge(HdrProfile.SDR_REC709, supports10BitHdr = false))
     }
 }

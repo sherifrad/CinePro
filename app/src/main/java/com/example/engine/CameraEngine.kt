@@ -997,6 +997,7 @@ class CameraEngine(private val context: Context) {
     fun unbind() {
         pendingRecordingStart?.let { mainHandler.removeCallbacks(it) }
         pendingRecordingStart = null
+        analyzerUnboundForPendingTake = false
         cameraProvider?.unbindAll()
         boundAnalyzer = null
         frameAnalyzer.close()
