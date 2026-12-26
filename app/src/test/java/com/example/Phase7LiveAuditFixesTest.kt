@@ -4,10 +4,12 @@ import com.example.data.model.ManualCameraSettings
 import com.example.data.model.ReelPresets
 import com.example.engine.CameraEngine
 import com.example.engine.CapturedMediaResult
+import com.example.ui.camera.hdrUnavailableReason
 import com.example.viewmodel.CameraUiState
 import com.example.viewmodel.CameraViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -131,5 +133,16 @@ class Phase7LiveAuditFixesTest {
         assertEquals("", rawPhoto.requestedResolution)
         assertEquals(0, rawPhoto.requestedFps)
         assertEquals("", rawPhoto.requestedHdr)
+    }
+
+    @Test
+    fun `hdrUnavailableReason reports unavailable only for 10-bit when device lacks 10-bit HDR`() {
+        assertEquals(
+            "10-bit HDR unavailable on this device (records SDR)",
+            hdrUnavailableReason(is10Bit = true, supports10BitHdr = false)
+        )
+        assertNull(hdrUnavailableReason(is10Bit = true, supports10BitHdr = true))
+        assertNull(hdrUnavailableReason(is10Bit = false, supports10BitHdr = false))
+        assertNull(hdrUnavailableReason(is10Bit = false, supports10BitHdr = true))
     }
 }
