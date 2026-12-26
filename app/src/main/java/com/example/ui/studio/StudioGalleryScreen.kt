@@ -513,6 +513,15 @@ private fun MediaTakeCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (take.status == "FAILED") {
+                    Text(
+                        text = "Failed: ${take.errorMessage ?: "Capture error"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TallyCrimson,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -555,6 +564,14 @@ private fun TakeInspectorSheet(
                         tint = if (take.isFavorite) CinemaAmber else CoolTitanium
                     )
                 }
+            }
+
+            if (take.status == "FAILED") {
+                Text(
+                    text = "Failed: ${take.errorMessage ?: "Capture error"}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TallyCrimson
+                )
             }
 
             // Media Preview (Lifecycle-safe VideoView with error fallback & Play/Pause for Videos, Coil AsyncImage for Photos)
@@ -691,6 +708,7 @@ private fun TakeInspectorSheet(
             ) {
                 Button(
                     onClick = onQueueBackup,
+                    enabled = take.status == "OK" && take.mediaStoreUri.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = OpticalCyan, contentColor = OpticalBlack),
                     modifier = Modifier
                         .weight(1f)

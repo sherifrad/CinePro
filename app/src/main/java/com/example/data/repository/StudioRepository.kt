@@ -105,6 +105,9 @@ class StudioRepository(
 
     suspend fun recordCapturedTake(take: MediaTakeEntity): Long {
         val takeId = database.mediaTakeDao().insert(take)
+        if (take.status != "OK" || take.mediaStoreUri.isBlank()) {
+            return takeId
+        }
         val currentSettings = preferences.settingsFlow.first()
         if (currentSettings.autoBackupEnabled) {
             val projectName = database.projectDao().getById(take.projectId)?.name ?: "Reel Production 01"

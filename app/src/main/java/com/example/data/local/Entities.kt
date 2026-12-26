@@ -34,7 +34,13 @@ data class MediaTakeEntity(
     val audioSource: String = "Internal Mic",
     val isFavorite: Boolean = false,
     val fileSizeBytes: Long = 0L,
-    val capturedAt: Long = System.currentTimeMillis()
+    val capturedAt: Long = System.currentTimeMillis(),
+    val status: String = "OK", // OK, FAILED
+    val errorCode: String? = null,
+    val errorMessage: String? = null,
+    val requestedResolution: String = "",
+    val requestedFps: Int = 0,
+    val requestedHdr: String = ""
 )
 
 @Entity(tableName = "lut_profiles")

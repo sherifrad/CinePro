@@ -29,6 +29,7 @@ import com.example.data.repository.StudioRepository
 import androidx.core.net.toUri
 import com.example.engine.AudioMonitorEngine
 import com.example.engine.CameraEngine
+import com.example.engine.CapturedMediaResult
 import com.example.engine.HorizonSensorEngine
 import com.example.engine.LutColorEngine
 import kotlinx.coroutines.Job
@@ -471,16 +472,12 @@ class CameraViewModel(
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     viewModelScope.launch {
                         repository.recordCapturedTake(
-                            MediaTakeEntity(
+                            mapCapturedResultToTakeEntity(
+                                result = result,
                                 projectId = projectId,
-                                mediaStoreUri = result.mediaUri,
-                                fileName = result.fileName,
-                                mediaType = result.mediaType,
-                                mimeType = result.mimeType,
-                                durationMs = result.durationMs,
-                                resolution = result.resolution,
-                                fps = result.fps,
-                                hdrProfile = state.hdrProfile.shortBadge,
+                                requestedResolution = state.activePreset.resolutionLabel,
+                                requestedFps = state.activePreset.targetFps,
+                                requestedHdr = state.hdrProfile.shortBadge,
                                 iso = isoVal,
                                 shutterDisplay = shutterLabel,
                                 lensLabel = lensLabel,
@@ -488,7 +485,11 @@ class CameraViewModel(
                                 audioSource = audioMonitorEngine.selectedDeviceLabel()
                             )
                         )
-                        postToast("Reel saved to $projectName & queued for Drive backup")
+                        if (result.status == "FAILED") {
+                            postToast("Recording error saved: ${result.errorMessage ?: "error"}")
+                        } else {
+                            postToast("Reel saved to $projectName & queued for Drive backup")
+                        }
                     }
                 },
                 onError = { err ->
@@ -496,6 +497,32 @@ class CameraViewModel(
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     postToast(err)
+                    if (!isPreconditionError(err)) {
+                        viewModelScope.launch {
+                            repository.recordCapturedTake(
+                                MediaTakeEntity(
+                                    projectId = projectId,
+                                    mediaStoreUri = "",
+                                    fileName = "FAILED_${System.currentTimeMillis()}",
+                                    mediaType = "VIDEO",
+                                    mimeType = "video/mp4",
+                                    resolution = state.activePreset.resolutionLabel,
+                                    fps = state.activePreset.targetFps,
+                                    hdrProfile = state.hdrProfile.shortBadge,
+                                    iso = isoVal,
+                                    shutterDisplay = shutterLabel,
+                                    lensLabel = lensLabel,
+                                    lutName = activeLutName,
+                                    audioSource = audioMonitorEngine.selectedDeviceLabel(),
+                                    status = "FAILED",
+                                    errorMessage = err,
+                                    requestedResolution = state.activePreset.resolutionLabel,
+                                    requestedFps = state.activePreset.targetFps,
+                                    requestedHdr = state.hdrProfile.shortBadge
+                                )
+                            )
+                        }
+                    }
                 }
             )
         } else {
@@ -507,7 +534,7 @@ class CameraViewModel(
                 onCaptured = { result ->
                     viewModelScope.launch {
                         val activeLut = lutProfiles.value.firstOrNull { it.id == state.activeLutId }
-                        val baked = if (activeLut != null && lutColorEngine != null &&
+                        val baked = if (result.status != "FAILED" && activeLut != null && lutColorEngine != null &&
                             state.lutIntensity > 0.02f && result.mimeType == "image/jpeg"
                         ) {
                             runCatching {
@@ -521,15 +548,12 @@ class CameraViewModel(
                             false
                         }
                         repository.recordCapturedTake(
-                            MediaTakeEntity(
+                            mapCapturedResultToTakeEntity(
+                                result = result,
                                 projectId = projectId,
-                                mediaStoreUri = result.mediaUri,
-                                rawDngUri = result.rawDngUri,
-                                fileName = result.fileName,
-                                mediaType = result.mediaType,
-                                mimeType = result.mimeType,
-                                resolution = result.resolution,
-                                hdrProfile = state.hdrProfile.shortBadge,
+                                requestedResolution = state.activePreset.resolutionLabel,
+                                requestedFps = state.activePreset.targetFps,
+                                requestedHdr = state.hdrProfile.shortBadge,
                                 iso = isoVal,
                                 shutterDisplay = shutterLabel,
                                 lensLabel = lensLabel,
@@ -537,16 +561,48 @@ class CameraViewModel(
                                 audioSource = "None"
                             )
                         )
-                        val label = when {
-                            result.rawDngUri != null && baked -> "RAW DNG + LUT JPG saved"
-                            result.rawDngUri != null -> "RAW DNG + JPG saved"
-                            baked -> "LUT JPG saved"
-                            else -> "Photo saved"
+                        if (result.status == "FAILED") {
+                            postToast("Recording error saved: ${result.errorMessage ?: "error"}")
+                        } else {
+                            val label = when {
+                                result.rawDngUri != null && baked -> "RAW DNG + LUT JPG saved"
+                                result.rawDngUri != null -> "RAW DNG + JPG saved"
+                                baked -> "LUT JPG saved"
+                                else -> "Photo saved"
+                            }
+                            postToast("$label to $projectName")
                         }
-                        postToast("$label to $projectName")
                     }
                 },
-                onError = { err -> postToast(err) }
+                onError = { err ->
+                    postToast(err)
+                    if (!isPreconditionError(err)) {
+                        viewModelScope.launch {
+                            repository.recordCapturedTake(
+                                MediaTakeEntity(
+                                    projectId = projectId,
+                                    mediaStoreUri = "",
+                                    fileName = "FAILED_${System.currentTimeMillis()}",
+                                    mediaType = "PHOTO",
+                                    mimeType = "image/jpeg",
+                                    resolution = state.activePreset.resolutionLabel,
+                                    fps = state.activePreset.targetFps,
+                                    hdrProfile = state.hdrProfile.shortBadge,
+                                    iso = isoVal,
+                                    shutterDisplay = shutterLabel,
+                                    lensLabel = lensLabel,
+                                    lutName = activeLutName,
+                                    audioSource = "None",
+                                    status = "FAILED",
+                                    errorMessage = err,
+                                    requestedResolution = state.activePreset.resolutionLabel,
+                                    requestedFps = state.activePreset.targetFps,
+                                    requestedHdr = state.hdrProfile.shortBadge
+                                )
+                            )
+                        }
+                    }
+                }
             )
         }
     }
@@ -576,6 +632,50 @@ class CameraViewModel(
     override fun onCleared() {
         countdownJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        internal fun mapCapturedResultToTakeEntity(
+            result: CapturedMediaResult,
+            projectId: Long,
+            requestedResolution: String,
+            requestedFps: Int,
+            requestedHdr: String,
+            iso: Int,
+            shutterDisplay: String,
+            lensLabel: String,
+            lutName: String,
+            audioSource: String
+        ): MediaTakeEntity {
+            return MediaTakeEntity(
+                projectId = projectId,
+                mediaStoreUri = result.mediaUri,
+                rawDngUri = result.rawDngUri,
+                fileName = result.fileName,
+                mediaType = result.mediaType,
+                mimeType = result.mimeType,
+                durationMs = result.durationMs,
+                resolution = result.resolution,
+                fps = result.fps,
+                hdrProfile = requestedHdr,
+                iso = iso,
+                shutterDisplay = shutterDisplay,
+                lensLabel = lensLabel,
+                lutName = lutName,
+                audioSource = audioSource,
+                status = result.status,
+                errorCode = result.errorCode,
+                errorMessage = result.errorMessage,
+                requestedResolution = requestedResolution,
+                requestedFps = requestedFps,
+                requestedHdr = requestedHdr
+            )
+        }
+
+        internal fun isPreconditionError(message: String): Boolean {
+            return message.startsWith("Camera is still initializing.") ||
+                message.startsWith("Switch to VIDEO or SLOW-MO mode to record.")
+        }
     }
 
     class Factory(
