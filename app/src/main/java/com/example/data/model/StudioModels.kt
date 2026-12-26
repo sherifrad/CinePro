@@ -42,7 +42,7 @@ enum class VideoResolution(val label: String) {
 }
 
 enum class VideoAspect(val label: String, val ratio: Float) {
-    PORTRAIT_9_16("9:16", 9f / 16f),
+    PORTRAIT_9_16("9:16 held portrait", 9f / 16f),
     LANDSCAPE_16_9("16:9", 16f / 9f)
 }
 

@@ -32,7 +32,7 @@ class Phase3ReelPresetContractTest {
         assertEquals("Social Crisp 1080p30", preset.title)
         assertEquals("SOCIAL 30", preset.badge)
         assertEquals(VideoAspect.PORTRAIT_9_16, preset.aspect)
-        assertEquals("9:16", preset.aspectLabel)
+        assertEquals("9:16 held portrait", preset.aspectLabel)
         assertEquals(9f / 16f, preset.aspectRatio, 0.0001f)
         assertEquals(30, preset.targetFps)
         assertEquals(VideoResolution.FHD, preset.resolution)
