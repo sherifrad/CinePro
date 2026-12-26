@@ -293,6 +293,8 @@ class CameraEngine(private val context: Context) {
 
                 provider.unbindAll()
                 boundAnalyzer = null
+                lastManualOverrideMask = 0
+                lastAppliedEvIndex = null
 
                 var actuallyAttachedAnalyzer = false
                 if (mode.isVideo) {
