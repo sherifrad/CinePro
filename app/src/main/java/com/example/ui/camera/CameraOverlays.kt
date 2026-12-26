@@ -165,6 +165,13 @@ fun ViewfinderOpticalOverlays(
     }
 }
 
+internal fun hdrUnavailableReason(is10Bit: Boolean, supports10BitHdr: Boolean): String? =
+    if (is10Bit && !supports10BitHdr) {
+        "10-bit HDR unavailable on this device (records SDR)"
+    } else {
+        null
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReelPresetsAndHdrSheet(
@@ -310,6 +317,13 @@ fun ReelPresetsAndHdrSheet(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CoolTitanium
                                 )
+                                hdrUnavailableReason(preset.hdrProfile.is10Bit, capabilities.supports10BitHdr)?.let { reason ->
+                                    Text(
+                                        text = reason,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CinemaAmber
+                                    )
+                                }
                             }
                             if (selected) {
                                 Text("ACTIVE", style = MaterialTheme.typography.labelSmall, color = CinemaAmber)
@@ -339,6 +353,13 @@ fun ReelPresetsAndHdrSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(profile.label, style = MaterialTheme.typography.titleSmall, color = ChalkWhite)
                                 Text(profile.description, style = MaterialTheme.typography.bodySmall, color = CoolTitanium)
+                                hdrUnavailableReason(profile.is10Bit, capabilities.supports10BitHdr)?.let { reason ->
+                                    Text(
+                                        text = reason,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CinemaAmber
+                                    )
+                                }
                             }
                             Text(
                                 text = profile.shortBadge,

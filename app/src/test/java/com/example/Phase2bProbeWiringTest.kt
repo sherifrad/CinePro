@@ -298,9 +298,9 @@ class Phase2bProbeWiringTest {
     assertEquals(0, photoFail.fps)
     assertEquals("Unverified", photoFail.hdrProfile)
     assertEquals("None", photoFail.audioSource)
-    assertEquals("1080p FHD", photoFail.requestedResolution)
-    assertEquals(30, photoFail.requestedFps)
-    assertEquals("SDR", photoFail.requestedHdr)
+    assertEquals("", photoFail.requestedResolution)
+    assertEquals(0, photoFail.requestedFps)
+    assertEquals("", photoFail.requestedHdr)
     assertEquals("capture aborted", photoFail.errorMessage)
   }
 

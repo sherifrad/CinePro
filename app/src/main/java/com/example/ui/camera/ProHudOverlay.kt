@@ -233,6 +233,12 @@ fun ProHudDock(
                     }
                 }
 
+                Text(
+                    text = "Peaking, zebra & histogram pause during recording for full video quality",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CoolTitanium
+                )
+
                 // Active control dial / selector body
                 when (selectedParam) {
                     ProParameter.SHUTTER -> {

@@ -103,6 +103,7 @@ import com.example.data.model.AudioMonitorState
 import com.example.data.model.CaptureMode
 import com.example.data.model.FlashOption
 import com.example.data.model.FocusPeakingColor
+import com.example.data.model.HdrProfile
 import com.example.data.model.HistogramData
 import com.example.data.model.PeakingOverlayData
 import com.example.data.model.SafeZoneType
@@ -123,6 +124,9 @@ import kotlin.math.roundToInt
 
 internal fun lutChipLabel(lutName: String, isVideo: Boolean): String =
     if (isVideo) "LUT preview only: $lutName" else "LUT: $lutName"
+
+internal fun effectiveHdrBadge(profile: HdrProfile, supports10BitHdr: Boolean): String =
+    if (profile.is10Bit && !supports10BitHdr) "${profile.shortBadge} → SDR" else profile.shortBadge
 
 @Composable
 fun CameraScreen(
@@ -240,7 +244,12 @@ fun CameraScreen(
         settings.rawDngEnabled,
         settings.highResPhotoEnabled,
         needsCompatiblePreview,
-        uiState.isRecording
+        uiState.isRecording,
+        uiState.manualSettings.focusPeakingEnabled,
+        uiState.manualSettings.zebraEnabled,
+        uiState.manualSettings.histogramEnabled,
+        uiState.isProHudExpanded,
+        sessionState.analyzerRebindEpoch
     ) {
         if (uiState.isRecording) return@LaunchedEffect
         val targetImplMode = if (needsCompatiblePreview) {
@@ -469,7 +478,7 @@ fun CameraScreen(
                         ) {
                             Text(
                                 text = if (uiState.captureMode.isVideo) {
-                                    "${uiState.activePreset.badge} • ${uiState.hdrProfile.shortBadge}"
+                                    "${uiState.activePreset.badge} • ${effectiveHdrBadge(uiState.hdrProfile, uiState.hardwareCapabilities.supports10BitHdr)}"
                                 } else {
                                     if (settings.rawDngEnabled) "RAW+JPG" else "JPG HI-RES"
                                 },

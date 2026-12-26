@@ -182,6 +182,27 @@ class Phase4SessionStateTest {
         }
     }
 
+    @Test
+    fun `recoverUnboundAnalyzer increments analyzerRebindEpoch once and is idempotent`() {
+        val engine = CameraEngine(RuntimeEnvironment.getApplication())
+        try {
+            assertEquals(0, engine.sessionState.value.analyzerRebindEpoch)
+            engine.recoverUnboundAnalyzer("no pending unbind")
+            assertEquals(0, engine.sessionState.value.analyzerRebindEpoch)
+
+            engine.analyzerUnboundForPendingTake = true
+            engine.recoverUnboundAnalyzer("stopped during settle window")
+            assertEquals(1, engine.sessionState.value.analyzerRebindEpoch)
+            assertFalse(engine.analyzerUnboundForPendingTake)
+            assertFalse(engine.sessionState.value.isRecording)
+
+            engine.recoverUnboundAnalyzer("duplicate call")
+            assertEquals(1, engine.sessionState.value.analyzerRebindEpoch)
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun fakeLumaImage(width: Int, height: Int): FakeImageProxy {
         val luma = ByteArray(width * height) { index ->
             val x = index % width

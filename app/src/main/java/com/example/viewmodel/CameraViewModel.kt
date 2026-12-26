@@ -61,8 +61,8 @@ data class CameraUiState(
     val selectedProParameter: ProParameter = ProParameter.SHUTTER,
     val manualSettings: ManualCameraSettings = ManualCameraSettings(),
     val activePreset: ReelPreset = ReelPresets.all.first(),
-    val hdrProfile: HdrProfile = HdrProfile.HLG_10BIT,
-    val safeZone: SafeZoneType = SafeZoneType.REELS_TIKTOK,
+    val hdrProfile: HdrProfile = ReelPresets.all.first().hdrProfile,
+    val safeZone: SafeZoneType = ReelPresets.all.first().safeZone,
     val activeLutId: Long? = null,
     val lutIntensity: Float = 0.85f,
     val isRecording: Boolean = false,
@@ -170,6 +170,7 @@ class CameraViewModel(
             flashOption = state.flashOption,
             manualSettings = state.manualSettings,
             highResEnabled = curSettings.highResPhotoEnabled,
+            proHudExpanded = state.isProHudExpanded,
             onError = { msg -> postToast(msg) }
         )
     }
@@ -689,6 +690,7 @@ class CameraViewModel(
             lutName: String,
             audioSource: String
         ): MediaTakeEntity {
+            val isVideo = result.mediaType == "VIDEO"
             return MediaTakeEntity(
                 projectId = projectId,
                 mediaStoreUri = result.mediaUri,
@@ -708,9 +710,9 @@ class CameraViewModel(
                 status = result.status,
                 errorCode = result.errorCode,
                 errorMessage = result.errorMessage,
-                requestedResolution = requestedResolution,
-                requestedFps = requestedFps,
-                requestedHdr = requestedHdr
+                requestedResolution = if (isVideo) requestedResolution else "",
+                requestedFps = if (isVideo) requestedFps else 0,
+                requestedHdr = if (isVideo) requestedHdr else ""
             )
         }
 
@@ -728,6 +730,7 @@ class CameraViewModel(
             errorMessage: String,
             timestampMs: Long = System.currentTimeMillis()
         ): MediaTakeEntity {
+            val isVideo = mediaType == "VIDEO"
             return MediaTakeEntity(
                 projectId = projectId,
                 mediaStoreUri = "",
@@ -744,9 +747,9 @@ class CameraViewModel(
                 audioSource = if (mediaType == "VIDEO") "Unverified" else "None",
                 status = "FAILED",
                 errorMessage = errorMessage,
-                requestedResolution = requestedResolution,
-                requestedFps = requestedFps,
-                requestedHdr = requestedHdr
+                requestedResolution = if (isVideo) requestedResolution else "",
+                requestedFps = if (isVideo) requestedFps else 0,
+                requestedHdr = if (isVideo) requestedHdr else ""
             )
         }
 
