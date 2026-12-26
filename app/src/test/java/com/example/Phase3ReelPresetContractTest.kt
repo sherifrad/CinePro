@@ -1,6 +1,8 @@
 package com.example
 
 import android.util.Range
+import android.util.Size
+import androidx.camera.core.AspectRatio
 import androidx.camera.video.Quality
 import com.example.data.model.HdrProfile
 import com.example.data.model.ReelPresets
@@ -8,6 +10,7 @@ import com.example.data.model.SafeZoneType
 import com.example.data.model.VideoAspect
 import com.example.data.model.VideoCapabilitySnapshot
 import com.example.data.model.VideoResolution
+import com.example.engine.CameraCapabilityReader
 import com.example.engine.CameraEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -183,6 +186,50 @@ class Phase3ReelPresetContractTest {
         assertEquals(
             Range(30, 30),
             CameraEngine.selectBestFpsRange(available, targetFps = 30, preferSlowMo = false)
+        )
+    }
+
+    @Test
+    fun `buildVideoSnapshot sorts fpsRanges by lower then upper`() {
+        val snapshot = CameraCapabilityReader.buildVideoSnapshot(
+            videoSizes = emptyList(),
+            fpsRanges = listOf(Range(30, 30), Range(15, 30), Range(24, 60), Range(15, 24)),
+            supportsHlg = false,
+            supportsHdr10 = false,
+            hardwareTenBit = false
+        )
+        assertEquals(
+            listOf(Range(15, 24), Range(15, 30), Range(24, 60), Range(30, 30)),
+            snapshot.fpsRanges
+        )
+    }
+
+    @Test
+    fun `selectBestFpsRange prefers variable range covering desired when no exact or upper match exists`() {
+        val available = listOf(Range(30, 30), Range(15, 30))
+        assertEquals(
+            Range(15, 30),
+            CameraEngine.selectBestFpsRange(available, targetFps = 24, preferSlowMo = false)
+        )
+    }
+
+    @Test
+    fun `hasUhdSize detects UHD in both orientations and rejects non UHD`() {
+        assertTrue(CameraEngine.hasUhdSize(listOf(Size(3840, 2160))))
+        assertTrue(CameraEngine.hasUhdSize(listOf(Size(2160, 3840))))
+        assertFalse(CameraEngine.hasUhdSize(listOf(Size(1920, 1080))))
+        assertFalse(CameraEngine.hasUhdSize(emptyList()))
+    }
+
+    @Test
+    fun `aspectRatioFor maps both 9x16 and 16x9 to RATIO_16_9`() {
+        assertEquals(
+            AspectRatio.RATIO_16_9,
+            CameraEngine.aspectRatioFor(VideoAspect.PORTRAIT_9_16)
+        )
+        assertEquals(
+            AspectRatio.RATIO_16_9,
+            CameraEngine.aspectRatioFor(VideoAspect.LANDSCAPE_16_9)
         )
     }
 

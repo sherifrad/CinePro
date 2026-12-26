@@ -174,9 +174,10 @@ class CameraCapabilityReader {
             hardwareTenBit: Boolean
         ): VideoCapabilitySnapshot {
             val supportsTenBit = hardwareTenBit && (supportsHlg || supportsHdr10)
+            val sortedFpsRanges = fpsRanges.sortedWith(compareBy<Range<Int>>({ it.lower }, { it.upper }))
             return VideoCapabilitySnapshot(
                 videoSizes = videoSizes,
-                fpsRanges = fpsRanges,
+                fpsRanges = sortedFpsRanges,
                 supportsHlg10Bit = supportsHlg,
                 supportsHdr10Bit = supportsHdr10,
                 supportsTenBit = supportsTenBit

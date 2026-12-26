@@ -18,6 +18,7 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Range
+import android.util.Size
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -265,7 +266,7 @@ class CameraEngine(private val context: Context) {
                     val videoSnapshot = selectedCameraInfo?.let { capabilityReader.readVideo(it) }
                         ?: VideoCapabilitySnapshot()
                     val qualitySelector = QualitySelector.fromOrderedList(
-                        preferredQualitiesFor(preset.resolution, preBindCaps.supports4kVideo),
+                        preferredQualitiesFor(preset.resolution, hasUhdSize(videoSnapshot.videoSizes)),
                         FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
                     )
                     val recorder = Recorder.Builder()
@@ -448,19 +449,12 @@ class CameraEngine(private val context: Context) {
         preferSlowMo: Boolean
     ): Range<Int>? {
         val info = cameraInfo ?: return null
-        val available = capabilityReader.readVideo(info).fpsRanges
+        // CONTROL_AE_TARGET_FPS_RANGE must use CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES; VideoCapture.Builder.setTargetFrameRate uses videoSnapshot.fpsRanges.
+        val available = Camera2CameraInfo.from(info)
+            .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.toList()
+            ?: return null
         return selectBestFpsRange(available, targetFps, preferSlowMo)
-    }
-
-    private fun resolveDynamicRange(
-        cameraInfo: CameraInfo?,
-        requested: HdrProfile,
-        hardwareSupports10Bit: Boolean
-    ): DynamicRange {
-        if (!requested.is10Bit || !hardwareSupports10Bit || cameraInfo == null) {
-            return DynamicRange.SDR
-        }
-        return selectDynamicRange(capabilityReader.readVideo(cameraInfo), requested)
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -911,6 +905,7 @@ class CameraEngine(private val context: Context) {
             val desired = if (preferSlowMo) 60 else targetFps.coerceIn(24, 60)
             return available.firstOrNull { it.lower == desired && it.upper == desired }
                 ?: available.firstOrNull { it.upper == desired }
+                ?: available.firstOrNull { it.lower <= desired && desired <= it.upper }
                 ?: available.minByOrNull { abs(it.lower - desired) + abs(it.upper - desired) }
         }
 
@@ -934,6 +929,9 @@ class CameraEngine(private val context: Context) {
             }
         }
 
+        internal fun hasUhdSize(sizes: List<Size>): Boolean =
+            sizes.any { maxOf(it.width, it.height) >= 3840 && minOf(it.width, it.height) >= 2160 }
+
         internal fun preferredQualitiesFor(
             resolution: VideoResolution,
             supports4k: Boolean
@@ -948,7 +946,7 @@ class CameraEngine(private val context: Context) {
             VideoResolution.SD -> listOf(Quality.SD)
         }
 
-        // CameraX AspectRatio only defines RATIO_4_3 and RATIO_16_9; RATIO_16_9 serves both 9:16 portrait and 16:9 landscape sessions because rotation handles orientation.
+        // CameraX AspectRatio only defines RATIO_4_3 and RATIO_16_9; both presets encode a 16:9 stream and portrait framing currently depends on display rotation at bind time (no explicit target rotation listener yet).
         internal fun aspectRatioFor(aspect: VideoAspect): Int = when (aspect) {
             VideoAspect.PORTRAIT_9_16, VideoAspect.LANDSCAPE_16_9 -> AspectRatio.RATIO_16_9
         }
