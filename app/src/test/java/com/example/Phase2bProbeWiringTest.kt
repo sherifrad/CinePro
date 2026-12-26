@@ -252,6 +252,59 @@ class Phase2bProbeWiringTest {
   }
 
   @Test
+  fun `buildFailedTakeEntity writes unverified measured columns for video and photo`() {
+    val videoFail = CameraViewModel.buildFailedTakeEntity(
+      projectId = 7L,
+      mediaType = "VIDEO",
+      mimeType = "video/mp4",
+      requestedResolution = "4K UHD",
+      requestedFps = 60,
+      requestedHdr = "HLG 10",
+      iso = 200,
+      shutterDisplay = "1/120s",
+      lensLabel = "1.0x",
+      lutName = "Rec.709 Natural",
+      errorMessage = "encoder init failed",
+      timestampMs = 1234L
+    )
+    assertEquals("FAILED", videoFail.status)
+    assertEquals("", videoFail.mediaStoreUri)
+    assertEquals("Unverified", videoFail.resolution)
+    assertEquals(0, videoFail.fps)
+    assertEquals("Unverified", videoFail.hdrProfile)
+    assertEquals("Unverified", videoFail.audioSource)
+    assertEquals("4K UHD", videoFail.requestedResolution)
+    assertEquals(60, videoFail.requestedFps)
+    assertEquals("HLG 10", videoFail.requestedHdr)
+    assertEquals("encoder init failed", videoFail.errorMessage)
+
+    val photoFail = CameraViewModel.buildFailedTakeEntity(
+      projectId = 7L,
+      mediaType = "PHOTO",
+      mimeType = "image/jpeg",
+      requestedResolution = "1080p FHD",
+      requestedFps = 30,
+      requestedHdr = "SDR",
+      iso = 100,
+      shutterDisplay = "1/250s",
+      lensLabel = "1.0x",
+      lutName = "Rec.709 Natural",
+      errorMessage = "capture aborted",
+      timestampMs = 5678L
+    )
+    assertEquals("FAILED", photoFail.status)
+    assertEquals("", photoFail.mediaStoreUri)
+    assertEquals("Unverified", photoFail.resolution)
+    assertEquals(0, photoFail.fps)
+    assertEquals("Unverified", photoFail.hdrProfile)
+    assertEquals("None", photoFail.audioSource)
+    assertEquals("1080p FHD", photoFail.requestedResolution)
+    assertEquals(30, photoFail.requestedFps)
+    assertEquals("SDR", photoFail.requestedHdr)
+    assertEquals("capture aborted", photoFail.errorMessage)
+  }
+
+  @Test
   fun `resolutionLabelMatchesMeasured compares preset labels against pixel sizes`() {
     assertTrue(resolutionLabelMatchesMeasured("1080p FHD", "1080x1920"))
     assertTrue(resolutionLabelMatchesMeasured("1080p FHD", "1920x1080"))

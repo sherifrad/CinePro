@@ -524,25 +524,18 @@ class CameraViewModel(
                     if (!isPreconditionError(err)) {
                         viewModelScope.launch {
                             repository.recordCapturedTake(
-                                MediaTakeEntity(
+                                buildFailedTakeEntity(
                                     projectId = projectId,
-                                    mediaStoreUri = "",
-                                    fileName = "FAILED_${System.currentTimeMillis()}",
                                     mediaType = "VIDEO",
                                     mimeType = "video/mp4",
-                                    resolution = state.activePreset.resolutionLabel,
-                                    fps = state.activePreset.targetFps,
-                                    hdrProfile = state.hdrProfile.shortBadge,
+                                    requestedResolution = state.activePreset.resolutionLabel,
+                                    requestedFps = state.activePreset.targetFps,
+                                    requestedHdr = state.hdrProfile.shortBadge,
                                     iso = isoVal,
                                     shutterDisplay = shutterLabel,
                                     lensLabel = lensLabel,
                                     lutName = activeLutName,
-                                    audioSource = audioMonitorEngine.selectedDeviceLabel(),
-                                    status = "FAILED",
-                                    errorMessage = err,
-                                    requestedResolution = state.activePreset.resolutionLabel,
-                                    requestedFps = state.activePreset.targetFps,
-                                    requestedHdr = state.hdrProfile.shortBadge
+                                    errorMessage = err
                                 )
                             )
                         }
@@ -624,25 +617,18 @@ class CameraViewModel(
                     if (!isPreconditionError(err)) {
                         viewModelScope.launch {
                             repository.recordCapturedTake(
-                                MediaTakeEntity(
+                                buildFailedTakeEntity(
                                     projectId = projectId,
-                                    mediaStoreUri = "",
-                                    fileName = "FAILED_${System.currentTimeMillis()}",
                                     mediaType = "PHOTO",
                                     mimeType = "image/jpeg",
-                                    resolution = state.activePreset.resolutionLabel,
-                                    fps = state.activePreset.targetFps,
-                                    hdrProfile = state.hdrProfile.shortBadge,
+                                    requestedResolution = state.activePreset.resolutionLabel,
+                                    requestedFps = state.activePreset.targetFps,
+                                    requestedHdr = state.hdrProfile.shortBadge,
                                     iso = isoVal,
                                     shutterDisplay = shutterLabel,
                                     lensLabel = lensLabel,
                                     lutName = activeLutName,
-                                    audioSource = "None",
-                                    status = "FAILED",
-                                    errorMessage = err,
-                                    requestedResolution = state.activePreset.resolutionLabel,
-                                    requestedFps = state.activePreset.targetFps,
-                                    requestedHdr = state.hdrProfile.shortBadge
+                                    errorMessage = err
                                 )
                             )
                         }
@@ -711,6 +697,42 @@ class CameraViewModel(
                 status = result.status,
                 errorCode = result.errorCode,
                 errorMessage = result.errorMessage,
+                requestedResolution = requestedResolution,
+                requestedFps = requestedFps,
+                requestedHdr = requestedHdr
+            )
+        }
+
+        internal fun buildFailedTakeEntity(
+            projectId: Long,
+            mediaType: String,
+            mimeType: String,
+            requestedResolution: String,
+            requestedFps: Int,
+            requestedHdr: String,
+            iso: Int,
+            shutterDisplay: String,
+            lensLabel: String,
+            lutName: String,
+            errorMessage: String,
+            timestampMs: Long = System.currentTimeMillis()
+        ): MediaTakeEntity {
+            return MediaTakeEntity(
+                projectId = projectId,
+                mediaStoreUri = "",
+                fileName = "FAILED_$timestampMs",
+                mediaType = mediaType,
+                mimeType = mimeType,
+                resolution = "Unverified",
+                fps = 0,
+                hdrProfile = "Unverified",
+                iso = iso,
+                shutterDisplay = shutterDisplay,
+                lensLabel = lensLabel,
+                lutName = lutName,
+                audioSource = if (mediaType == "VIDEO") "Unverified" else "None",
+                status = "FAILED",
+                errorMessage = errorMessage,
                 requestedResolution = requestedResolution,
                 requestedFps = requestedFps,
                 requestedHdr = requestedHdr
