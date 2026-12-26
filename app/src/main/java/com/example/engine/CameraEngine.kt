@@ -125,6 +125,12 @@ class CameraEngine(private val context: Context) {
     @Volatile
     private var activeExtensionMode: Int = ExtensionMode.NONE
 
+    @Volatile
+    private var lastManualOverrideMask: Int = 0
+
+    @Volatile
+    private var lastAppliedEvIndex: Int? = null
+
     internal fun applySessionState(state: CameraSessionState) {
         activeExtensionMode = state.extensionMode
         _sessionState.value = state
@@ -287,6 +293,8 @@ class CameraEngine(private val context: Context) {
 
                 provider.unbindAll()
                 boundAnalyzer = null
+                lastManualOverrideMask = 0
+                lastAppliedEvIndex = null
 
                 var actuallyAttachedAnalyzer = false
                 if (mode.isVideo) {
@@ -557,11 +565,28 @@ class CameraEngine(private val context: Context) {
         updateAnalyzerFlags(settings)
         if (activeExtensionMode != ExtensionMode.NONE) return
         val boundCamera = camera ?: return
+        val newMask = manualOverrideMask(settings)
+        val clearedAny = (lastManualOverrideMask and newMask.inv()) != 0
         try {
             val c2Control = Camera2CameraControl.from(boundCamera.cameraControl)
+            val evRange = boundCamera.cameraInfo.exposureState.exposureCompensationRange
+            val clampedEv = settings.exposureCompensationIndex.coerceIn(evRange.lower, evRange.upper)
+
+            if (newMask == 0) {
+                if (clearedAny) {
+                    c2Control.clearCaptureRequestOptions()
+                }
+                if (clampedEv != lastAppliedEvIndex) {
+                    boundCamera.cameraControl.setExposureCompensationIndex(clampedEv)
+                    lastAppliedEvIndex = clampedEv
+                }
+                lastManualOverrideMask = 0
+                return
+            }
+
             val optionsBuilder = CaptureRequestOptions.Builder()
 
-            if (settings.isManualIso || settings.isManualShutter) {
+            if ((newMask and OVERRIDE_AE) != 0) {
                 optionsBuilder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AE_MODE,
                     CaptureRequest.CONTROL_AE_MODE_OFF
@@ -570,31 +595,21 @@ class CameraEngine(private val context: Context) {
                 val safeShutter = settings.shutterSpeedNs.coerceIn(caps.shutterNsRange.first, caps.shutterNsRange.last)
                 optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, safeIso)
                 optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, safeShutter)
-            } else {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AE_MODE,
-                    CaptureRequest.CONTROL_AE_MODE_ON
-                )
-                val evRange = boundCamera.cameraInfo.exposureState.exposureCompensationRange
-                val clampedEv = settings.exposureCompensationIndex.coerceIn(evRange.lower, evRange.upper)
+            } else if (clampedEv != lastAppliedEvIndex) {
                 boundCamera.cameraControl.setExposureCompensationIndex(clampedEv)
+                lastAppliedEvIndex = clampedEv
             }
 
-            if (settings.isManualFocus) {
+            if ((newMask and OVERRIDE_AF) != 0) {
                 optionsBuilder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE,
                     CaptureRequest.CONTROL_AF_MODE_OFF
                 )
                 val diopters = (settings.focusDistanceNormalized.coerceIn(0f, 1f)) * caps.minFocusDistance
                 optionsBuilder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, diopters)
-            } else {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-                )
             }
 
-            if (settings.isManualWb) {
+            if ((newMask and OVERRIDE_AWB) != 0) {
                 optionsBuilder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AWB_MODE,
                     CaptureRequest.CONTROL_AWB_MODE_OFF
@@ -607,19 +622,10 @@ class CameraEngine(private val context: Context) {
                     CaptureRequest.COLOR_CORRECTION_GAINS,
                     kelvinToRggbGains(settings.whiteBalanceKelvin)
                 )
-            } else {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AWB_MODE,
-                    CaptureRequest.CONTROL_AWB_MODE_AUTO
-                )
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.COLOR_CORRECTION_MODE,
-                    CaptureRequest.COLOR_CORRECTION_MODE_FAST
-                )
             }
 
             // Pixel-style dual exposure shadow lift mapped via Camera2 contrast tone curve
-            if (abs(settings.shadowLift) > 0.04f) {
+            if ((newMask and OVERRIDE_TONEMAP) != 0) {
                 val points = buildShadowLiftTonemapCurve(settings.shadowLift)
                 val curve = TonemapCurve(points, points, points)
                 optionsBuilder.setCaptureRequestOption(
@@ -627,16 +633,14 @@ class CameraEngine(private val context: Context) {
                     CaptureRequest.TONEMAP_MODE_CONTRAST_CURVE
                 )
                 optionsBuilder.setCaptureRequestOption(CaptureRequest.TONEMAP_CURVE, curve)
-            } else {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.TONEMAP_MODE,
-                    CaptureRequest.TONEMAP_MODE_FAST
-                )
             }
 
-            // Clear stale manual keys (gains, exposure time, sensitivity) before applying fresh options
-            c2Control.clearCaptureRequestOptions()
+            // Clear stale manual keys only when a manual override just turned off
+            if (clearedAny) {
+                c2Control.clearCaptureRequestOptions()
+            }
             c2Control.setCaptureRequestOptions(optionsBuilder.build())
+            lastManualOverrideMask = newMask
         } catch (e: Exception) {
             Log.w(TAG, "Partial manual control fallback: ${e.message}")
         }
@@ -1004,6 +1008,8 @@ class CameraEngine(private val context: Context) {
         camera = null
         imageCapture = null
         videoCapture = null
+        lastManualOverrideMask = 0
+        lastAppliedEvIndex = null
         applySessionState(CameraSessionState())
     }
 
@@ -1044,6 +1050,23 @@ class CameraEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "CameraEngine"
+
+        internal const val OVERRIDE_AE = 1
+        internal const val OVERRIDE_AF = 2
+        internal const val OVERRIDE_AWB = 4
+        internal const val OVERRIDE_TONEMAP = 8
+
+        internal fun manualOverrideMask(settings: ManualCameraSettings): Int {
+            var mask = 0
+            if (settings.isManualIso || settings.isManualShutter) mask = mask or OVERRIDE_AE
+            if (settings.isManualFocus) mask = mask or OVERRIDE_AF
+            if (settings.isManualWb) mask = mask or OVERRIDE_AWB
+            if (abs(settings.shadowLift) > 0.04f) mask = mask or OVERRIDE_TONEMAP
+            return mask
+        }
+
+        internal fun hasAnyManualOverride(settings: ManualCameraSettings): Boolean =
+            manualOverrideMask(settings) != 0
 
         internal fun extensionLabelFor(mode: Int): String = when (mode) {
             ExtensionMode.NIGHT -> "NIGHT"

@@ -288,7 +288,13 @@ class CameraViewModel(
     }
 
     fun setExposureCompensation(index: Int) {
+        val current = _uiState.value.manualSettings
+        if (index == current.exposureCompensationIndex) return
+        val hadManualExposure = current.isManualIso || current.isManualShutter
         updateManual { it.copy(exposureCompensationIndex = index, isManualIso = false, isManualShutter = false) }
+        if (hadManualExposure) {
+            postToast("Switched ISO/Shutter to AUTO for EV adjustment")
+        }
     }
 
     fun setShadowLift(lift: Float) {
