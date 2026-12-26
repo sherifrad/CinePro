@@ -240,7 +240,11 @@ fun CameraScreen(
         settings.rawDngEnabled,
         settings.highResPhotoEnabled,
         needsCompatiblePreview,
-        uiState.isRecording
+        uiState.isRecording,
+        uiState.manualSettings.focusPeakingEnabled,
+        uiState.manualSettings.zebraEnabled,
+        uiState.manualSettings.histogramEnabled,
+        uiState.isProHudExpanded
     ) {
         if (uiState.isRecording) return@LaunchedEffect
         val targetImplMode = if (needsCompatiblePreview) {

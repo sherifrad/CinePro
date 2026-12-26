@@ -210,6 +210,7 @@ class CameraEngine(private val context: Context) {
         flashOption: FlashOption,
         manualSettings: ManualCameraSettings,
         highResEnabled: Boolean = false,
+        proHudExpanded: Boolean = false,
         onError: (String) -> Unit
     ) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -283,6 +284,7 @@ class CameraEngine(private val context: Context) {
 
                 provider.unbindAll()
 
+                var actuallyAttachedAnalyzer = false
                 if (mode.isVideo) {
                     val videoSnapshot = selectedCameraInfo?.let { capabilityReader.readVideo(it) }
                         ?: VideoCapabilitySnapshot()
@@ -313,7 +315,7 @@ class CameraEngine(private val context: Context) {
                     imageCapture = null
 
                     // Avoid CameraX StreamSharing downgrading 1080p/4K to 720p when live peaking/zebra overlays are off.
-                    val attachVideoAnalyzer = shouldAttachVideoAnalyzer(manualSettings)
+                    val attachVideoAnalyzer = shouldAttachVideoAnalyzer(manualSettings, proHudExpanded)
                     camera = try {
                         if (attachVideoAnalyzer) {
                             provider.bindToLifecycle(
@@ -322,32 +324,61 @@ class CameraEngine(private val context: Context) {
                                 preview,
                                 videoCapture,
                                 analyzer
-                            )
+                            ).also { actuallyAttachedAnalyzer = true }
                         } else {
                             provider.bindToLifecycle(
                                 lifecycleOwner,
                                 selector,
                                 preview,
                                 videoCapture
-                            )
+                            ).also { actuallyAttachedAnalyzer = false }
                         }
                     } catch (videoErr: Exception) {
-                        Log.w(TAG, "VideoCapture bind failed (analyzer=$attachVideoAnalyzer); fallback to Preview+VideoCapture: ${videoErr.message}")
+                        Log.w(TAG, "VideoCapture bind failed; fallback to Preview+VideoCapture: ${videoErr.message}")
                         provider.unbindAll()
                         try {
                             provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                                .also { actuallyAttachedAnalyzer = false }
                         } catch (videoOnlyErr: Exception) {
-                            Log.w(TAG, "VideoCapture unavailable; fallback to Preview+Analyzer: ${videoOnlyErr.message}")
                             videoCapture = null
                             provider.unbindAll()
-                            provider.bindToLifecycle(lifecycleOwner, selector, preview, analyzer)
+                            if (attachVideoAnalyzer) {
+                                Log.w(TAG, "VideoCapture unavailable; fallback to Preview+Analyzer: ${videoOnlyErr.message}")
+                                provider.bindToLifecycle(lifecycleOwner, selector, preview, analyzer)
+                                    .also { actuallyAttachedAnalyzer = true }
+                            } else {
+                                Log.w(TAG, "VideoCapture unavailable; fallback to Preview only: ${videoOnlyErr.message}")
+                                provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                                    .also { actuallyAttachedAnalyzer = false }
+                            }
                         }
                     }
-                    Log.i(
-                        TAG,
-                        "Video bound: preset=${preset.id} requested=${preset.resolutionLabel}@${preset.targetFps}fps/${hdrProfile.shortBadge} " +
-                            "targetDr=$targetDynamicRange targetFps=$targetFpsRange bitrate=${preset.bitrateBitsPerSecond} analyzer=$attachVideoAnalyzer"
-                    )
+                    camera?.let { bound ->
+                        runCatching {
+                            val videoCaps = Recorder.getVideoCapabilities(bound.cameraInfo)
+                            val sdrQualities = videoCaps.getSupportedQualities(DynamicRange.SDR)
+                            val hlgQualities = videoCaps.getSupportedQualities(DynamicRange.HLG_10_BIT)
+                            val hdr10Qualities = videoCaps.getSupportedQualities(DynamicRange.HDR10_10_BIT)
+                            val sdrProfiles = sdrQualities.flatMap { quality ->
+                                videoCaps.getProfiles(quality, DynamicRange.SDR)?.videoProfiles.orEmpty()
+                            }
+                            val sizes16x9 = sdrProfiles
+                                .map { it.resolution }
+                                .filter { maxOf(it.width, it.height) * 9 == minOf(it.width, it.height) * 16 }
+                                .distinct()
+                                .joinToString(",") { "${it.width}x${it.height}" }
+                            val fps = sdrProfiles.map { it.frameRate }.distinct().sorted().joinToString(",")
+                            val cameraId = Camera2CameraInfo.from(bound.cameraInfo).cameraId
+                            Log.i(
+                                TAG,
+                                "Video bound: preset=${preset.id} requested=${preset.resolutionLabel}@${preset.targetFps}fps/${hdrProfile.shortBadge} " +
+                                    "cameraId=$cameraId actuallyAttachedAnalyzer=$actuallyAttachedAnalyzer " +
+                                    "sdr=$sdrQualities hlg=$hlgQualities hdr10=$hdr10Qualities " +
+                                    "sizes16x9=[$sizes16x9] fps=[$fps] " +
+                                    "targetDr=$targetDynamicRange targetFps=$targetFpsRange bitrate=${preset.bitrateBitsPerSecond}"
+                            )
+                        }
+                    }
                 } else {
                     val captureBuilder = ImageCapture.Builder()
                         .setCaptureMode(
@@ -969,8 +1000,13 @@ class CameraEngine(private val context: Context) {
                 "Manual dials disabled during ${extensionLabelFor(extensionMode)} extension mode"
             }
 
-        internal fun shouldAttachVideoAnalyzer(settings: ManualCameraSettings): Boolean =
-            settings.focusPeakingEnabled || settings.zebraEnabled
+        internal fun shouldAttachVideoAnalyzer(
+            settings: ManualCameraSettings,
+            proHudExpanded: Boolean
+        ): Boolean =
+            settings.focusPeakingEnabled ||
+                settings.zebraEnabled ||
+                (settings.histogramEnabled && proHudExpanded)
 
         internal fun shouldMaximizePhotoQuality(mode: CaptureMode, highResEnabled: Boolean): Boolean =
             mode == CaptureMode.NIGHT || mode == CaptureMode.PORTRAIT || (mode == CaptureMode.PHOTO && highResEnabled)
