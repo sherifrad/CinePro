@@ -511,7 +511,7 @@ private fun MediaTakeCard(
                     }
                 }
                 Text(
-                    text = "${take.lensLabel} • ${take.lutName}",
+                    text = "${take.lensLabel} • ${galleryLutLabel(take.lutName, take.mediaType)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = CoolTitanium,
                     maxLines = 1,
@@ -541,8 +541,6 @@ private fun TakeInspectorSheet(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = DarkroomSlate
@@ -738,7 +736,7 @@ private fun TakeInspectorSheet(
                         TelemetryCell("HDR", take.hdrProfile)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TelemetryCell("COLOR LUT", take.lutName)
+                        TelemetryCell("COLOR LUT", galleryLutLabel(take.lutName, take.mediaType))
                         TelemetryCell("AUDIO", take.audioSource)
                         TelemetryCell(
                             "DRIVE",
@@ -769,7 +767,7 @@ private fun TakeInspectorSheet(
                     Text("Backup to Drive", style = MaterialTheme.typography.titleSmall)
                 }
                 OutlinedButton(
-                    onClick = { showDeleteConfirm = true },
+                    onClick = onDelete,
                     border = BorderStroke(1.dp, TallyCrimson),
                     modifier = Modifier.height(48.dp)
                 ) {
@@ -778,42 +776,10 @@ private fun TakeInspectorSheet(
             }
         }
     }
-
-    if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = DarkroomSlate,
-            title = { Text("Delete this take?", color = ChalkWhite) },
-            text = {
-                Text(
-                    text = "This removes the take from the project gallery.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CoolTitanium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = TallyCrimson,
-                        contentColor = ChalkWhite
-                    ),
-                    modifier = Modifier.testTag("confirm_delete_take_button")
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel", color = ChalkWhite)
-                }
-            }
-        )
-    }
 }
+
+internal fun galleryLutLabel(lutName: String, mediaType: String): String =
+    if (mediaType == "VIDEO" && lutName != "Rec.709 Natural") "$lutName (preview only)" else lutName
 
 @Composable
 private fun TelemetryCell(label: String, value: String) {

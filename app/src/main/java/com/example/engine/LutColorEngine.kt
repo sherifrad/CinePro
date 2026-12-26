@@ -358,7 +358,7 @@ class LutColorEngine(private val context: Context) {
      * - preserves EXIF orientation, GPS and key capture metadata from the source image
      * - fails closed and leaves the original file untouched if EXIF preservation fails
      */
-    internal suspend fun bakeLutIntoImageUriDetailed(
+    suspend fun bakeLutIntoImageUriDetailed(
         imageUri: Uri,
         colorMatrixCsv: String,
         intensity: Float,

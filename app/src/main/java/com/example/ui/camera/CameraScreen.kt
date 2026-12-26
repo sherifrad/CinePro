@@ -784,7 +784,7 @@ fun CameraScreen(
                             val label = if (zoom == 1.0f) "1×" else String.format(java.util.Locale.US, "%.1f×", zoom)
                             Box(
                                 modifier = Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .sizeIn(minWidth = 42.dp, minHeight = 40.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) CinemaAmber.copy(alpha = 0.22f) else Color.Transparent)
                                     .clickable { viewModel.setZoomRatio(zoom) }

@@ -7,7 +7,7 @@ val OpticalBlack = Color(0xFF090A0D)
 val DarkroomSlate = Color(0xFF12141A)
 val GunmetalSurface = Color(0xFF1B1E26)
 val ElevatedGraphite = Color(0xFF242834)
-val HairlineOptical = Color(0xFF5D677E)
+val HairlineOptical = Color(0xFF2E3444)
 
 // Optical Accent Tokens
 val CinemaAmber = Color(0xFFF5A623)

@@ -163,7 +163,7 @@ fun ColorLabScreen(
                 }
                 Column {
                     Text("Color Lab & LUT Extractor", style = MaterialTheme.typography.headlineSmall, color = ChalkWhite)
-                    Text("On-device video grade extraction & 3D .cube library", style = MaterialTheme.typography.bodySmall, color = CoolTitanium)
+                    Text("On-device video grade extraction & .cube export (video preview only)", style = MaterialTheme.typography.bodySmall, color = CoolTitanium)
                 }
             }
         }
@@ -387,7 +387,7 @@ fun ColorLabScreen(
                             Column {
                                 Text("Extract Color Grade from Reference Video", style = MaterialTheme.typography.titleMedium, color = ChalkWhite)
                                 Text(
-                                    text = "Analyzes keyframes offline to generate a reusable 17³ 3D .cube LUT",
+                                    text = "Analyzes keyframes offline to export a 17³ 3D .cube LUT (baked into photos only; preview only in video)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CoolTitanium
                                 )
@@ -513,7 +513,7 @@ fun ColorLabScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "CineReel Pro will sample 6 keyframes from your reference video to build a 17×17×17 .cube LUT.",
+                        text = "CineReel Pro will sample 6 keyframes from your reference video to export a 17×17×17 .cube LUT (baked into photos only; preview only in video).",
                         style = MaterialTheme.typography.bodySmall,
                         color = CoolTitanium
                     )
