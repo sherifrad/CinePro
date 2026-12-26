@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -144,6 +145,11 @@ class CameraViewModel(
                 _recordingDurationMs.value = durationMs
             }
         )
+        viewModelScope.launch {
+            cameraEngine.sessionState.collect { session ->
+                _uiState.update { it.copy(isRecording = session.isRecording) }
+            }
+        }
     }
 
     fun unbindCamera() {
@@ -473,13 +479,12 @@ class CameraViewModel(
                     val autoScroll = _uiState.value.showTeleprompter && (activeScript?.autoStartOnRecord == true)
                     _uiState.update {
                         it.copy(
-                            isRecording = true,
                             teleprompterScrolling = if (autoScroll) true else it.teleprompterScrolling
                         )
                     }
                 },
                 onFinalized = { result ->
-                    _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    _uiState.update { it.copy(teleprompterScrolling = false) }
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     viewModelScope.launch {
@@ -523,7 +528,7 @@ class CameraViewModel(
                     }
                 },
                 onError = { err ->
-                    _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+                    _uiState.update { it.copy(teleprompterScrolling = false) }
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     postToast(err)
@@ -646,7 +651,7 @@ class CameraViewModel(
 
     private fun stopVideoRecording(hasAudioPermission: Boolean) {
         cameraEngine.stopVideoRecording()
-        _uiState.update { it.copy(isRecording = false, teleprompterScrolling = false) }
+        _uiState.update { it.copy(teleprompterScrolling = false) }
         audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
     }
 

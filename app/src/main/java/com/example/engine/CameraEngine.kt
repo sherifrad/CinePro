@@ -119,6 +119,9 @@ class CameraEngine(private val context: Context) {
     private val _sessionState = MutableStateFlow(CameraSessionState())
     val sessionState: StateFlow<CameraSessionState> = _sessionState.asStateFlow()
 
+    @Volatile
+    private var activeExtensionMode: Int = ExtensionMode.NONE
+
     internal fun ensureAnalysisExecutor(): ExecutorService {
         if (analysisExecutor.isShutdown || analysisExecutor.isTerminated) {
             analysisExecutor = Executors.newSingleThreadExecutor()
@@ -429,6 +432,7 @@ class CameraEngine(private val context: Context) {
                     }
                 }
 
+                activeExtensionMode = activeExtMode
                 _sessionState.value = CameraSessionState(
                     isBound = camera != null,
                     isRecording = activeRecording != null,
@@ -441,6 +445,8 @@ class CameraEngine(private val context: Context) {
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "Camera bind failed", e)
+                activeExtensionMode = ExtensionMode.NONE
+                _sessionState.value = CameraSessionState()
                 onError("Camera unavailable: ${e.localizedMessage ?: "Check camera permissions."}")
             }
         }, mainExecutor)
@@ -515,7 +521,7 @@ class CameraEngine(private val context: Context) {
     @OptIn(ExperimentalCamera2Interop::class)
     fun applyManualControls(settings: ManualCameraSettings, caps: CameraHardwareCapabilities) {
         updateAnalyzerFlags(settings)
-        if (_sessionState.value.extensionMode != ExtensionMode.NONE) return
+        if (activeExtensionMode != ExtensionMode.NONE) return
         val boundCamera = camera ?: return
         try {
             val c2Control = Camera2CameraControl.from(boundCamera.cameraControl)
@@ -908,9 +914,11 @@ class CameraEngine(private val context: Context) {
 
     fun unbind() {
         cameraProvider?.unbindAll()
+        frameAnalyzer.close()
         camera = null
         imageCapture = null
         videoCapture = null
+        activeExtensionMode = ExtensionMode.NONE
         _sessionState.value = CameraSessionState()
     }
 
