@@ -511,7 +511,7 @@ private fun MediaTakeCard(
                     }
                 }
                 Text(
-                    text = "${take.lensLabel} • ${take.lutName}",
+                    text = "${take.lensLabel} • ${galleryLutLabel(take.lutName, take.mediaType)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = CoolTitanium,
                     maxLines = 1,
@@ -736,7 +736,7 @@ private fun TakeInspectorSheet(
                         TelemetryCell("HDR", take.hdrProfile)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TelemetryCell("COLOR LUT", take.lutName)
+                        TelemetryCell("COLOR LUT", galleryLutLabel(take.lutName, take.mediaType))
                         TelemetryCell("AUDIO", take.audioSource)
                         TelemetryCell(
                             "DRIVE",
@@ -777,6 +777,9 @@ private fun TakeInspectorSheet(
         }
     }
 }
+
+internal fun galleryLutLabel(lutName: String, mediaType: String): String =
+    if (mediaType == "VIDEO" && lutName != "Rec.709 Natural") "$lutName (preview only)" else lutName
 
 @Composable
 private fun TelemetryCell(label: String, value: String) {
