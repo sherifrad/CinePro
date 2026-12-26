@@ -505,20 +505,14 @@ class CameraEngine(private val context: Context) {
         val ext = Camera2Interop.Extender(previewBuilder)
         val c2Info = Camera2CameraInfo.from(cameraInfo)
 
+        // Keep optical stabilization (OIS) on and leave digital EIS off to preserve full uncropped FOV and sharpness.
         val videoStabModes = c2Info.getCameraCharacteristic(
             CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION) == true
-        ) {
+        if (videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF) == true) {
             ext.setCaptureRequestOption(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
-            )
-        } else if (videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) {
-            ext.setCaptureRequestOption(
-                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
             )
         }
 
