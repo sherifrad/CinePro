@@ -121,6 +121,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal fun lutChipLabel(lutName: String, isVideo: Boolean): String =
+    if (isVideo) "LUT preview only: $lutName" else "LUT: $lutName"
+
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
@@ -544,13 +547,13 @@ fun CameraScreen(
                             .clickable(onClick = onOpenColorLab)
                     ) {
                         Text(
-                            text = "LUT: ${activeLut.name}",
+                            text = lutChipLabel(activeLut.name, uiState.captureMode.isVideo),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
                             color = CinemaAmber,
                             modifier = Modifier
-                                .widthIn(max = 132.dp)
+                                .widthIn(max = 180.dp)
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                         )
                     }
@@ -781,7 +784,7 @@ fun CameraScreen(
                             val label = if (zoom == 1.0f) "1×" else String.format(java.util.Locale.US, "%.1f×", zoom)
                             Box(
                                 modifier = Modifier
-                                    .sizeIn(minWidth = 42.dp, minHeight = 40.dp)
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) CinemaAmber.copy(alpha = 0.22f) else Color.Transparent)
                                     .clickable { viewModel.setZoomRatio(zoom) }

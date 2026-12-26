@@ -541,6 +541,8 @@ private fun TakeInspectorSheet(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = DarkroomSlate
@@ -767,7 +769,7 @@ private fun TakeInspectorSheet(
                     Text("Backup to Drive", style = MaterialTheme.typography.titleSmall)
                 }
                 OutlinedButton(
-                    onClick = onDelete,
+                    onClick = { showDeleteConfirm = true },
                     border = BorderStroke(1.dp, TallyCrimson),
                     modifier = Modifier.height(48.dp)
                 ) {
@@ -775,6 +777,41 @@ private fun TakeInspectorSheet(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = DarkroomSlate,
+            title = { Text("Delete this take?", color = ChalkWhite) },
+            text = {
+                Text(
+                    text = "This removes the take from the project gallery.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CoolTitanium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TallyCrimson,
+                        contentColor = ChalkWhite
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_take_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = ChalkWhite)
+                }
+            }
+        )
     }
 }
 
