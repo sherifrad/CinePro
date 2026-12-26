@@ -725,16 +725,12 @@ class CameraViewModel(
             probe: (suspend () -> MediaProbeResult)?,
             updateProbe: suspend (MediaTakeEntity) -> Unit
         ): Long {
-            val initialEntity = if (shouldProbe) {
-                baseEntity.copy(
-                    resolution = "Unverified",
-                    fps = 0,
-                    hdrProfile = "Unverified",
-                    audioSource = if (baseEntity.mediaType == "VIDEO") "Unverified" else "None"
-                )
-            } else {
-                baseEntity
-            }
+            val initialEntity = baseEntity.copy(
+                resolution = "Unverified",
+                fps = 0,
+                hdrProfile = "Unverified",
+                audioSource = if (baseEntity.mediaType == "VIDEO") "Unverified" else "None"
+            )
             val takeId = record(initialEntity)
             onPersisted()
             if (shouldProbe && probe != null) {

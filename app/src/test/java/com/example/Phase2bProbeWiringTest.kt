@@ -219,6 +219,39 @@ class Phase2bProbeWiringTest {
   }
 
   @Test
+  fun `persistAndProbeTake records unverified even when shouldProbe is false`() = runBlocking {
+    var initiallyRecorded: MediaTakeEntity? = null
+    var probeCalled = false
+    var updateCalled = false
+    val takeId = CameraViewModel.persistAndProbeTake(
+      baseEntity = baseTake(),
+      shouldProbe = false,
+      record = {
+        initiallyRecorded = it
+        77L
+      },
+      onPersisted = {},
+      probe = {
+        probeCalled = true
+        MediaProbeResult(measured = true)
+      },
+      updateProbe = { updateCalled = true }
+    )
+
+    assertEquals(77L, takeId)
+    val initial = requireNotNull(initiallyRecorded)
+    assertEquals("Unverified", initial.resolution)
+    assertEquals(0, initial.fps)
+    assertEquals("Unverified", initial.hdrProfile)
+    assertEquals("Unverified", initial.audioSource)
+    assertEquals("4K", initial.requestedResolution)
+    assertEquals(60, initial.requestedFps)
+    assertEquals("HLG 10", initial.requestedHdr)
+    assertFalse(probeCalled)
+    assertFalse(updateCalled)
+  }
+
+  @Test
   fun `resolutionLabelMatchesMeasured compares preset labels against pixel sizes`() {
     assertTrue(resolutionLabelMatchesMeasured("1080p FHD", "1080x1920"))
     assertTrue(resolutionLabelMatchesMeasured("1080p FHD", "1920x1080"))
