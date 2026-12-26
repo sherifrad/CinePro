@@ -236,10 +236,12 @@ class MediaProbe(private val context: Context) {
   }
 
   companion object {
-    internal fun hdrLabelFor(colourTransfer: Int): String = when (colourTransfer) {
-      MediaFormat.COLOR_TRANSFER_HLG -> "HLG 10"
-      MediaFormat.COLOR_TRANSFER_ST2084 -> "HDR10"
-      else -> "SDR"
+    internal fun hdrLabelFor(colourTransfer: Int): String = when {
+      colourTransfer == MediaFormat.COLOR_TRANSFER_HLG -> "HLG 10"
+      colourTransfer == MediaFormat.COLOR_TRANSFER_ST2084 -> "HDR10"
+      colourTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "SDR"
+      colourTransfer > 0 -> "SDR"
+      else -> "Unknown"
     }
 
     internal fun formatAudioSummary(channels: Int, sampleRateHz: Int): String =

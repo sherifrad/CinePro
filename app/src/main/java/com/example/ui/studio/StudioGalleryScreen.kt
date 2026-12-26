@@ -566,6 +566,20 @@ private fun TakeInspectorSheet(
                 }
             }
 
+            if (
+                take.requestedHdr.isNotBlank() &&
+                take.hdrProfile.isNotBlank() &&
+                take.requestedHdr != take.hdrProfile &&
+                take.hdrProfile != "Unknown" &&
+                take.hdrProfile != "Unverified"
+            ) {
+                Text(
+                    text = "Requested ${take.requestedHdr}, recorded ${take.hdrProfile}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CinemaAmber
+                )
+            }
+
             if (take.status == "FAILED") {
                 Text(
                     text = "Failed: ${take.errorMessage ?: "Capture error"}",
@@ -697,7 +711,14 @@ private fun TakeInspectorSheet(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TelemetryCell("COLOR LUT", take.lutName)
                         TelemetryCell("AUDIO", take.audioSource)
-                        TelemetryCell("DRIVE", backupItem?.status ?: "LOCAL")
+                        TelemetryCell(
+                            "DRIVE",
+                            if (take.status == "FAILED" && take.mediaStoreUri.isBlank()) {
+                                "NOT SAVED"
+                            } else {
+                                backupItem?.status ?: "LOCAL"
+                            }
+                        )
                     }
                 }
             }
