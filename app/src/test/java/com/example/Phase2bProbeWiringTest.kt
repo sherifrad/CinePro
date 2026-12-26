@@ -4,7 +4,9 @@ import android.media.MediaFormat
 import com.example.data.local.MediaTakeEntity
 import com.example.engine.MediaProbe
 import com.example.engine.MediaProbeResult
+import com.example.ui.studio.resolutionLabelMatchesMeasured
 import com.example.viewmodel.CameraViewModel
+import org.junit.Assert.assertFalse
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -98,12 +100,14 @@ class Phase2bProbeWiringTest {
   @Test
   fun `persistAndProbeTake runs record then onPersisted then probe then updateProbe`() = runBlocking {
     val events = mutableListOf<String>()
+    var initiallyRecorded: MediaTakeEntity? = null
     var updated: MediaTakeEntity? = null
     val takeId = CameraViewModel.persistAndProbeTake(
       baseEntity = baseTake(),
       shouldProbe = true,
       record = {
         events += "record"
+        initiallyRecorded = it
         42L
       },
       onPersisted = { events += "onPersisted" },
@@ -129,6 +133,14 @@ class Phase2bProbeWiringTest {
 
     assertEquals(42L, takeId)
     assertEquals(listOf("record", "onPersisted", "probe", "updateProbe"), events)
+    val initial = requireNotNull(initiallyRecorded)
+    assertEquals("Unverified", initial.resolution)
+    assertEquals(0, initial.fps)
+    assertEquals("Unverified", initial.hdrProfile)
+    assertEquals("Unverified", initial.audioSource)
+    assertEquals("4K", initial.requestedResolution)
+    assertEquals(60, initial.requestedFps)
+    assertEquals("HLG 10", initial.requestedHdr)
     val saved = requireNotNull(updated)
     assertEquals(42L, saved.id)
     assertEquals("3840x2160", saved.resolution)
@@ -204,5 +216,15 @@ class Phase2bProbeWiringTest {
     )
 
     assertEquals("Unknown", result.hdrProfile)
+  }
+
+  @Test
+  fun `resolutionLabelMatchesMeasured compares preset labels against pixel sizes`() {
+    assertTrue(resolutionLabelMatchesMeasured("1080p FHD", "1080x1920"))
+    assertTrue(resolutionLabelMatchesMeasured("1080p FHD", "1920x1080"))
+    assertTrue(resolutionLabelMatchesMeasured("4K UHD", "3840x2160"))
+    assertTrue(resolutionLabelMatchesMeasured("4K UHD", "2160x3840"))
+    assertFalse(resolutionLabelMatchesMeasured("4K UHD", "1920x1080"))
+    assertFalse(resolutionLabelMatchesMeasured("1080p FHD", "1280x720"))
   }
 }

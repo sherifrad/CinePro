@@ -493,8 +493,10 @@ class CameraViewModel(
                         val shouldProbe = result.status == "OK" && probeEngine != null
                         val toastMessage = if (result.status == "FAILED") {
                             "Recording error saved: ${result.errorMessage ?: "error"}"
-                        } else {
+                        } else if (settings.value.autoBackupEnabled) {
                             "Reel saved to $projectName & queued for Drive backup"
+                        } else {
+                            "Reel saved to $projectName"
                         }
                         persistAndProbeTake(
                             baseEntity = baseEntity,
@@ -723,7 +725,17 @@ class CameraViewModel(
             probe: (suspend () -> MediaProbeResult)?,
             updateProbe: suspend (MediaTakeEntity) -> Unit
         ): Long {
-            val takeId = record(baseEntity)
+            val initialEntity = if (shouldProbe) {
+                baseEntity.copy(
+                    resolution = "Unverified",
+                    fps = 0,
+                    hdrProfile = "Unverified",
+                    audioSource = if (baseEntity.mediaType == "VIDEO") "Unverified" else "None"
+                )
+            } else {
+                baseEntity
+            }
+            val takeId = record(initialEntity)
             onPersisted()
             if (shouldProbe && probe != null) {
                 val probeResult = runCatching { probe() }
@@ -733,7 +745,7 @@ class CameraViewModel(
                             errorMessage = err.message ?: "Probe failed"
                         )
                     }
-                val persisted = baseEntity.copy(id = takeId)
+                val persisted = initialEntity.copy(id = takeId)
                 updateProbe(applyProbeToTakeEntity(persisted, probeResult))
             }
             return takeId

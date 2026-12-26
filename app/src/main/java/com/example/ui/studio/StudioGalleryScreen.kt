@@ -580,6 +580,10 @@ private fun TakeInspectorSheet(
                 if (take.fps > 0 && take.mediaType == "VIDEO") add("${take.fps}fps")
                 if (take.hdrProfile.isNotBlank()) add(take.hdrProfile)
             }
+            val resolutionMismatch = !resolutionLabelMatchesMeasured(
+                take.requestedResolution,
+                take.resolution
+            )
             if (
                 take.hdrProfile != "Unknown" &&
                 take.hdrProfile != "Unverified" &&
@@ -591,7 +595,7 @@ private fun TakeInspectorSheet(
                             take.mediaType == "VIDEO" &&
                                 (
                                     take.requestedFps != take.fps ||
-                                        take.requestedResolution != take.resolution
+                                        resolutionMismatch
                                     )
                             )
                     )
@@ -779,6 +783,24 @@ private fun TelemetryCell(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = CoolTitanium)
         Text(value, style = MaterialTheme.typography.labelMedium, color = ChalkWhite)
+    }
+}
+
+internal fun resolutionLabelMatchesMeasured(requested: String, measured: String): Boolean {
+    if (requested.isBlank() || measured.isBlank()) return true
+    if (requested.equals(measured, ignoreCase = true)) return true
+    val dims = Regex("""(\d+)\s*[xX]\s*(\d+)""").find(measured) ?: return true
+    val w = dims.groupValues[1].toIntOrNull() ?: return true
+    val h = dims.groupValues[2].toIntOrNull() ?: return true
+    val longSide = maxOf(w, h)
+    val shortSide = minOf(w, h)
+    val req = requested.uppercase(java.util.Locale.US)
+    return when {
+        "4K" in req || "UHD" in req -> longSide >= 3840 && shortSide >= 2160
+        "1080" in req || "FHD" in req -> longSide in 1900..1940 && shortSide in 1060..1100
+        "720" in req || "HD" in req -> longSide in 1260..1300 && shortSide in 700..740
+        "480" in req || "SD" in req -> longSide in 630..860 && shortSide in 460..500
+        else -> true
     }
 }
 
