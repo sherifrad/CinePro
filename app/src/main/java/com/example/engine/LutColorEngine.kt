@@ -361,7 +361,8 @@ class LutColorEngine(private val context: Context) {
     suspend fun bakeLutIntoImageUriDetailed(
         imageUri: Uri,
         colorMatrixCsv: String,
-        intensity: Float
+        intensity: Float,
+        maxPixels: Long = MAX_BAKE_PIXELS
     ): BakeResult = withContext(Dispatchers.Default) {
         if (intensity <= 0.02f) return@withContext BakeResult.NO_OP
         val resolver = context.contentResolver
@@ -376,7 +377,7 @@ class LutColorEngine(private val context: Context) {
         if (!boundsRead || bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             return@withContext BakeResult.FAILED
         }
-        if (!isWithinBakeLimit(bounds.outWidth, bounds.outHeight)) {
+        if (!isWithinBakeLimit(bounds.outWidth, bounds.outHeight, maxPixels)) {
             return@withContext BakeResult.SKIPPED_RESOLUTION
         }
 

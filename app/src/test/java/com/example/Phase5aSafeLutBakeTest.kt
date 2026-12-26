@@ -116,7 +116,7 @@ class Phase5aSafeLutBakeTest {
         val centerPixel = decoded.getPixel(decoded.width / 2, decoded.height / 2)
         assertTrue(
             "Expected warm grade with red > blue, got rgb(${Color.red(centerPixel)}, ${Color.green(centerPixel)}, ${Color.blue(centerPixel)})",
-            Color.red(centerPixel) > Color.blue(centerPixel)
+            Color.red(centerPixel) > Color.blue(centerPixel) + 30
         )
         decoded.recycle()
 
@@ -138,6 +138,25 @@ class Phase5aSafeLutBakeTest {
         val result = engine.bakeLutIntoImageUriDetailed(uri, warmMatrixCsv, 0f)
 
         assertEquals(LutColorEngine.BakeResult.NO_OP, result)
+        assertArrayEquals(originalBytes, sourceFile.readBytes())
+    }
+
+    @Test
+    fun `bakeLutIntoImageUriDetailed skips over maxPixels and preserves original bytes`() = runBlocking {
+        val context = context()
+        val sourceFile = createSourceJpeg("source_skip_resolution.jpg")
+        val originalBytes = sourceFile.readBytes()
+        val uri = Uri.fromFile(sourceFile)
+        val engine = LutColorEngine(context)
+
+        val result = engine.bakeLutIntoImageUriDetailed(
+            uri,
+            warmMatrixCsv,
+            1.0f,
+            maxPixels = 100L
+        )
+
+        assertEquals(LutColorEngine.BakeResult.SKIPPED_RESOLUTION, result)
         assertArrayEquals(originalBytes, sourceFile.readBytes())
     }
 }
