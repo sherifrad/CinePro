@@ -90,6 +90,7 @@ data class CapturedMediaResult(
 )
 
 class CameraEngine(private val context: Context) {
+    private val capabilityReader = CameraCapabilityReader()
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -510,115 +511,8 @@ class CameraEngine(private val context: Context) {
         cameraInfo: CameraInfo,
         lensFacing: Int,
         supportedExtensions: List<String> = emptyList()
-    ): CameraHardwareCapabilities {
-        val c2Info = Camera2CameraInfo.from(cameraInfo)
-        val capsArray = c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-        val supportsRaw = capsArray?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
-
-        val supportsTenBitHardware = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            capsArray?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT) == true
-        } else {
-            false
-        }
-
-        val isoRangeObj = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-        val isoRange = if (isoRangeObj != null) {
-            isoRangeObj.lower.coerceAtLeast(50)..isoRangeObj.upper.coerceAtMost(12800)
-        } else {
-            50..3200
-        }
-
-        val exposureRangeObj = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-        val shutterRange = if (exposureRangeObj != null) {
-            exposureRangeObj.lower.coerceAtLeast(100_000L)..exposureRangeObj.upper.coerceAtMost(2_000_000_000L)
-        } else {
-            125_000L..1_000_000_000L
-        }
-
-        val minFocus = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
-        val oisModes = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-        val supportsOis = oisModes?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
-
-        // Read real sensor resolution, aperture, and 4K video support from CameraCharacteristics
-        val streamMap = c2Info.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        val maxJpegSize = streamMap?.getOutputSizes(ImageFormat.JPEG)
-            ?.maxByOrNull { it.width.toLong() * it.height.toLong() }
-        val maxMp = maxJpegSize?.let {
-            ((it.width.toLong() * it.height.toLong()) / 1_000_000.0).roundToInt()
-        }
-        val videoSizes = streamMap?.getOutputSizes(MediaRecorder::class.java)
-        val supports4kVideo = videoSizes?.any {
-            max(it.width, it.height) >= 3840 && min(it.width, it.height) >= 2160
-        } ?: false
-
-        val supportsLogicalMultiCam = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            capsArray?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true
-        } else {
-            false
-        }
-
-        val maxResSize = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)
-        } else {
-            null
-        }
-        val maxResMp = maxResSize?.let {
-            ((it.width.toLong() * it.height.toLong()) / 1_000_000.0).roundToInt()
-        }
-        val supportsMaxRes200Mp = (maxResMp ?: 0) >= 150
-        val maxResLabel = maxResMp?.takeIf { it > 0 }?.let { "${it}MP Max-Res" }
-
-        val supportsBokehSceneMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_EXTENDED_SCENE_MODE_CAPABILITIES)
-                ?.any { it.mode == CaptureRequest.CONTROL_EXTENDED_SCENE_MODE_BOKEH_STILL_CAPTURE } == true
-        } else {
-            false
-        }
-
-        val apertures = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
-        val apertureLabel = apertures?.firstOrNull()?.let { String.format(Locale.US, "f/%.1f", it) }
-
-        val zoomState = cameraInfo.zoomState.value
-        val minZoom = zoomState?.minZoomRatio ?: 1.0f
-        val maxZoom = zoomState?.maxZoomRatio ?: 8.0f
-
-        val pills = buildLensPills(
-            minZoom = minZoom,
-            maxZoom = maxZoom,
-            isBack = lensFacing == CameraSelector.LENS_FACING_BACK
-        )
-
-        val modelName = Build.MODEL ?: "Android"
-        val facingText = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "Front" else "Main"
-        val sensorLabel = buildList {
-            if (maxResMp != null && maxResMp > 0) add("${maxResMp}MP")
-            else if (maxMp != null && maxMp > 0) add("${maxMp}MP")
-            add(facingText)
-            if (apertureLabel != null) add(apertureLabel)
-            if (supportsOis) add("OIS")
-            if (supportsLogicalMultiCam) add("Multi-Cam")
-        }.joinToString(" ").ifBlank { "$modelName Camera2" }
-
-        return CameraHardwareCapabilities(
-            deviceModel = modelName,
-            sensorLabel = sensorLabel,
-            supportsRawDng = supportsRaw,
-            supports10BitHdr = supportsTenBitHardware,
-            supportsOis = supportsOis,
-            supports4kVideo = supports4kVideo,
-            supportsMaxRes200Mp = supportsMaxRes200Mp,
-            maxResLabel = maxResLabel,
-            supportsLogicalMultiCam = supportsLogicalMultiCam,
-            supportsBokehSceneMode = supportsBokehSceneMode,
-            supportedExtensions = supportedExtensions,
-            isoRange = isoRange,
-            shutterNsRange = shutterRange,
-            minFocusDistance = minFocus.coerceAtLeast(1f),
-            minZoomRatio = minZoom,
-            maxZoomRatio = maxZoom,
-            availableLensPills = pills
-        )
-    }
+    ): CameraHardwareCapabilities =
+        capabilityReader.read(cameraInfo, lensFacing, supportedExtensions)
 
     @OptIn(ExperimentalCamera2Interop::class)
     fun applyManualControls(settings: ManualCameraSettings, caps: CameraHardwareCapabilities) {
