@@ -72,7 +72,8 @@ fun CineReelApp(application: CineReelApplication) {
             cameraEngine = application.cameraEngine,
             audioMonitorEngine = application.audioMonitorEngine,
             horizonSensorEngine = application.horizonSensorEngine,
-            lutColorEngine = application.lutColorEngine
+            lutColorEngine = application.lutColorEngine,
+            mediaProbe = application.mediaProbe
         )
     )
     val colorLabViewModel: ColorLabViewModel = viewModel(

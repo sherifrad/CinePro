@@ -25,6 +25,7 @@ data class MediaProbeResult(
   val audioSampleRate: Int = 0,
   val audioChannelCount: Int = 0,
   val audioBitrateBitsPerSecond: Int = 0,
+  val audioTrackPresent: Boolean? = null,
   val byteSize: Long = 0L,
   val measured: Boolean = false,
   val errorMessage: String? = null,
@@ -79,9 +80,11 @@ class MediaProbe(private val context: Context) {
 
     var trackCodecMime = ""
     var trackBitrate = 0
+    var audioTrackPresent: Boolean? = null
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(context, uri, null)
+      audioTrackPresent = false
       for (index in 0 until extractor.trackCount) {
         val format = runCatching { extractor.getTrackFormat(index) }.getOrNull() ?: continue
         val mime = runCatching { format.getString(MediaFormat.KEY_MIME) }.getOrNull() ?: ""
@@ -98,6 +101,7 @@ class MediaProbe(private val context: Context) {
             }
           }
           mime.startsWith("audio/") -> {
+            audioTrackPresent = true
             audioSampleRate = runCatching { format.getInteger(MediaFormat.KEY_SAMPLE_RATE) }
               .getOrDefault(0)
             audioChannelCount = runCatching { format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
@@ -140,6 +144,7 @@ class MediaProbe(private val context: Context) {
       audioSampleRate = audioSampleRate,
       audioChannelCount = audioChannelCount,
       audioBitrateBitsPerSecond = audioBitrate,
+      audioTrackPresent = audioTrackPresent,
       byteSize = readByteSize(uri),
       measured = measured,
       errorMessage = failureMessage,
@@ -239,11 +244,19 @@ class MediaProbe(private val context: Context) {
     internal fun hdrLabelFor(colourTransfer: Int): String = when (colourTransfer) {
       MediaFormat.COLOR_TRANSFER_HLG -> "HLG 10"
       MediaFormat.COLOR_TRANSFER_ST2084 -> "HDR10"
-      else -> "SDR"
+      MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "SDR"
+      else -> "Unknown"
     }
 
-    internal fun formatAudioSummary(channels: Int, sampleRateHz: Int): String =
-      if (channels > 0 && sampleRateHz > 0) "${channels}ch ${sampleRateHz}Hz" else "Unknown"
+    internal fun formatAudioSummary(
+      channels: Int,
+      sampleRateHz: Int,
+      audioTrackPresent: Boolean? = null
+    ): String = when {
+      audioTrackPresent == false -> "None"
+      channels > 0 && sampleRateHz > 0 -> "${channels}ch ${sampleRateHz}Hz"
+      else -> "Unknown"
+    }
 
     internal fun resolveFrameRate(
       frameCount: Long,

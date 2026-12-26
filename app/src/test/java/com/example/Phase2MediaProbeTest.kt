@@ -24,7 +24,7 @@ class Phase2MediaProbeTest {
 
   @Test
   fun `hdrLabelFor maps transfer characteristics`() {
-    assertEquals("SDR", MediaProbe.hdrLabelFor(-1))
+    assertEquals("Unknown", MediaProbe.hdrLabelFor(-1))
     assertEquals("SDR", MediaProbe.hdrLabelFor(MediaFormat.COLOR_TRANSFER_SDR_VIDEO))
     assertEquals("HLG 10", MediaProbe.hdrLabelFor(MediaFormat.COLOR_TRANSFER_HLG))
     assertEquals("HDR10", MediaProbe.hdrLabelFor(MediaFormat.COLOR_TRANSFER_ST2084))

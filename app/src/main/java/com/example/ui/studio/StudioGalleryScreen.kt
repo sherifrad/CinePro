@@ -455,7 +455,11 @@ private fun MediaTakeCard(
                     Text(
                         text = when (take.mediaType) {
                             "RAW_PHOTO" -> "RAW+JPG"
-                            "VIDEO" -> "${take.fps}P ${take.hdrProfile}"
+                            "VIDEO" -> when {
+                                take.hdrProfile == "Unverified" -> "UNVERIFIED"
+                                take.fps <= 0 -> take.hdrProfile
+                                else -> "${take.fps}P ${take.hdrProfile}"
+                            }
                             else -> "PHOTO"
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -564,6 +568,43 @@ private fun TakeInspectorSheet(
                         tint = if (take.isFavorite) CinemaAmber else CoolTitanium
                     )
                 }
+            }
+
+            val requestedParts = buildList {
+                if (take.requestedResolution.isNotBlank()) add(take.requestedResolution)
+                if (take.requestedFps > 0 && take.mediaType == "VIDEO") add("${take.requestedFps}fps")
+                if (take.requestedHdr.isNotBlank()) add(take.requestedHdr)
+            }
+            val recordedParts = buildList {
+                if (take.resolution.isNotBlank()) add(take.resolution)
+                if (take.fps > 0 && take.mediaType == "VIDEO") add("${take.fps}fps")
+                if (take.hdrProfile.isNotBlank()) add(take.hdrProfile)
+            }
+            val resolutionMismatch = !resolutionLabelMatchesMeasured(
+                take.requestedResolution,
+                take.resolution
+            )
+            if (
+                take.hdrProfile != "Unknown" &&
+                take.hdrProfile != "Unverified" &&
+                requestedParts.isNotEmpty() &&
+                recordedParts.isNotEmpty() &&
+                (
+                    take.requestedHdr != take.hdrProfile ||
+                        (
+                            take.mediaType == "VIDEO" &&
+                                (
+                                    take.requestedFps != take.fps ||
+                                        resolutionMismatch
+                                    )
+                            )
+                    )
+            ) {
+                Text(
+                    text = "Requested ${requestedParts.joinToString(" ")}, recorded ${recordedParts.joinToString(" ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CinemaAmber
+                )
             }
 
             if (take.status == "FAILED") {
@@ -697,7 +738,14 @@ private fun TakeInspectorSheet(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TelemetryCell("COLOR LUT", take.lutName)
                         TelemetryCell("AUDIO", take.audioSource)
-                        TelemetryCell("DRIVE", backupItem?.status ?: "LOCAL")
+                        TelemetryCell(
+                            "DRIVE",
+                            if (take.status == "FAILED" && take.mediaStoreUri.isBlank()) {
+                                "NOT SAVED"
+                            } else {
+                                backupItem?.status ?: "LOCAL"
+                            }
+                        )
                     }
                 }
             }
@@ -735,6 +783,24 @@ private fun TelemetryCell(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = CoolTitanium)
         Text(value, style = MaterialTheme.typography.labelMedium, color = ChalkWhite)
+    }
+}
+
+internal fun resolutionLabelMatchesMeasured(requested: String, measured: String): Boolean {
+    if (requested.isBlank() || measured.isBlank()) return true
+    if (requested.equals(measured, ignoreCase = true)) return true
+    val dims = Regex("""(\d+)\s*[xX]\s*(\d+)""").find(measured) ?: return true
+    val w = dims.groupValues[1].toIntOrNull() ?: return true
+    val h = dims.groupValues[2].toIntOrNull() ?: return true
+    val longSide = maxOf(w, h)
+    val shortSide = minOf(w, h)
+    val req = requested.uppercase(java.util.Locale.US)
+    return when {
+        "4K" in req || "UHD" in req -> longSide >= 3840 && shortSide >= 2160
+        "1080" in req || "FHD" in req -> longSide in 1900..1940 && shortSide in 1060..1100
+        "720" in req || "HD" in req -> longSide in 1260..1300 && shortSide in 700..740
+        "480" in req || "SD" in req -> longSide in 630..860 && shortSide in 460..500
+        else -> true
     }
 }
 

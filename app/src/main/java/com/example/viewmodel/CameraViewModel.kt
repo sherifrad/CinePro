@@ -32,6 +32,9 @@ import com.example.engine.CameraEngine
 import com.example.engine.CapturedMediaResult
 import com.example.engine.HorizonSensorEngine
 import com.example.engine.LutColorEngine
+import com.example.engine.MediaProbe
+import com.example.engine.MediaProbeResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +45,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 data class CameraUiState(
     val captureMode: CaptureMode = CaptureMode.PHOTO,
@@ -75,7 +80,8 @@ class CameraViewModel(
     val cameraEngine: CameraEngine,
     val audioMonitorEngine: AudioMonitorEngine,
     val horizonSensorEngine: HorizonSensorEngine,
-    private val lutColorEngine: LutColorEngine? = null
+    private val lutColorEngine: LutColorEngine? = null,
+    private val mediaProbe: MediaProbe? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CameraUiState())
@@ -471,25 +477,43 @@ class CameraViewModel(
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     viewModelScope.launch {
-                        repository.recordCapturedTake(
-                            mapCapturedResultToTakeEntity(
-                                result = result,
-                                projectId = projectId,
-                                requestedResolution = state.activePreset.resolutionLabel,
-                                requestedFps = state.activePreset.targetFps,
-                                requestedHdr = state.hdrProfile.shortBadge,
-                                iso = isoVal,
-                                shutterDisplay = shutterLabel,
-                                lensLabel = lensLabel,
-                                lutName = activeLutName,
-                                audioSource = audioMonitorEngine.selectedDeviceLabel()
-                            )
+                        val baseEntity = mapCapturedResultToTakeEntity(
+                            result = result,
+                            projectId = projectId,
+                            requestedResolution = state.activePreset.resolutionLabel,
+                            requestedFps = state.activePreset.targetFps,
+                            requestedHdr = state.hdrProfile.shortBadge,
+                            iso = isoVal,
+                            shutterDisplay = shutterLabel,
+                            lensLabel = lensLabel,
+                            lutName = activeLutName,
+                            audioSource = audioMonitorEngine.selectedDeviceLabel()
                         )
-                        if (result.status == "FAILED") {
-                            postToast("Recording error saved: ${result.errorMessage ?: "error"}")
+                        val probeEngine = mediaProbe
+                        val shouldProbe = result.status == "OK" && probeEngine != null
+                        val toastMessage = if (result.status == "FAILED") {
+                            "Recording error saved: ${result.errorMessage ?: "error"}"
+                        } else if (settings.value.autoBackupEnabled) {
+                            "Reel saved to $projectName & queued for Drive backup"
                         } else {
-                            postToast("Reel saved to $projectName & queued for Drive backup")
+                            "Reel saved to $projectName"
                         }
+                        persistAndProbeTake(
+                            baseEntity = baseEntity,
+                            shouldProbe = shouldProbe,
+                            record = { repository.recordCapturedTake(it) },
+                            onPersisted = { postToast(toastMessage) },
+                            probe = if (shouldProbe) {
+                                {
+                                    withContext(Dispatchers.IO) {
+                                        probeEngine.probeVideo(result.mediaUri.toUri())
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            updateProbe = { repository.updateTakeProbeMetadata(it) }
+                        )
                     }
                 },
                 onError = { err ->
@@ -500,25 +524,18 @@ class CameraViewModel(
                     if (!isPreconditionError(err)) {
                         viewModelScope.launch {
                             repository.recordCapturedTake(
-                                MediaTakeEntity(
+                                buildFailedTakeEntity(
                                     projectId = projectId,
-                                    mediaStoreUri = "",
-                                    fileName = "FAILED_${System.currentTimeMillis()}",
                                     mediaType = "VIDEO",
                                     mimeType = "video/mp4",
-                                    resolution = state.activePreset.resolutionLabel,
-                                    fps = state.activePreset.targetFps,
-                                    hdrProfile = state.hdrProfile.shortBadge,
+                                    requestedResolution = state.activePreset.resolutionLabel,
+                                    requestedFps = state.activePreset.targetFps,
+                                    requestedHdr = state.hdrProfile.shortBadge,
                                     iso = isoVal,
                                     shutterDisplay = shutterLabel,
                                     lensLabel = lensLabel,
                                     lutName = activeLutName,
-                                    audioSource = audioMonitorEngine.selectedDeviceLabel(),
-                                    status = "FAILED",
-                                    errorMessage = err,
-                                    requestedResolution = state.activePreset.resolutionLabel,
-                                    requestedFps = state.activePreset.targetFps,
-                                    requestedHdr = state.hdrProfile.shortBadge
+                                    errorMessage = err
                                 )
                             )
                         }
@@ -548,22 +565,22 @@ class CameraViewModel(
                             LutColorEngine.BakeResult.NO_OP
                         }
                         val baked = bakeResult == LutColorEngine.BakeResult.APPLIED
-                        repository.recordCapturedTake(
-                            mapCapturedResultToTakeEntity(
-                                result = result,
-                                projectId = projectId,
-                                requestedResolution = state.activePreset.resolutionLabel,
-                                requestedFps = state.activePreset.targetFps,
-                                requestedHdr = state.hdrProfile.shortBadge,
-                                iso = isoVal,
-                                shutterDisplay = shutterLabel,
-                                lensLabel = lensLabel,
-                                lutName = if (baked) activeLutName else "Rec.709 Natural",
-                                audioSource = "None"
-                            )
+                        val baseEntity = mapCapturedResultToTakeEntity(
+                            result = result,
+                            projectId = projectId,
+                            requestedResolution = state.activePreset.resolutionLabel,
+                            requestedFps = state.activePreset.targetFps,
+                            requestedHdr = state.hdrProfile.shortBadge,
+                            iso = isoVal,
+                            shutterDisplay = shutterLabel,
+                            lensLabel = lensLabel,
+                            lutName = if (baked) activeLutName else "Rec.709 Natural",
+                            audioSource = "None"
                         )
-                        if (result.status == "FAILED") {
-                            postToast("Recording error saved: ${result.errorMessage ?: "error"}")
+                        val probeEngine = mediaProbe
+                        val shouldProbe = result.status == "OK" && probeEngine != null
+                        val toastMessage = if (result.status == "FAILED") {
+                            "Recording error saved: ${result.errorMessage ?: "error"}"
                         } else {
                             val label = when {
                                 bakeResult == LutColorEngine.BakeResult.FAILED && result.rawDngUri != null -> "RAW DNG + JPG saved (LUT bake failed)"
@@ -575,8 +592,24 @@ class CameraViewModel(
                                 baked -> "LUT JPG saved"
                                 else -> "Photo saved"
                             }
-                            postToast("$label to $projectName")
+                            "$label to $projectName"
                         }
+                        persistAndProbeTake(
+                            baseEntity = baseEntity,
+                            shouldProbe = shouldProbe,
+                            record = { repository.recordCapturedTake(it) },
+                            onPersisted = { postToast(toastMessage) },
+                            probe = if (shouldProbe) {
+                                {
+                                    withContext(Dispatchers.IO) {
+                                        probeEngine.probePhoto(result.mediaUri.toUri())
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            updateProbe = { repository.updateTakeProbeMetadata(it) }
+                        )
                     }
                 },
                 onError = { err ->
@@ -584,25 +617,18 @@ class CameraViewModel(
                     if (!isPreconditionError(err)) {
                         viewModelScope.launch {
                             repository.recordCapturedTake(
-                                MediaTakeEntity(
+                                buildFailedTakeEntity(
                                     projectId = projectId,
-                                    mediaStoreUri = "",
-                                    fileName = "FAILED_${System.currentTimeMillis()}",
                                     mediaType = "PHOTO",
                                     mimeType = "image/jpeg",
-                                    resolution = state.activePreset.resolutionLabel,
-                                    fps = state.activePreset.targetFps,
-                                    hdrProfile = state.hdrProfile.shortBadge,
+                                    requestedResolution = state.activePreset.resolutionLabel,
+                                    requestedFps = state.activePreset.targetFps,
+                                    requestedHdr = state.hdrProfile.shortBadge,
                                     iso = isoVal,
                                     shutterDisplay = shutterLabel,
                                     lensLabel = lensLabel,
                                     lutName = activeLutName,
-                                    audioSource = "None",
-                                    status = "FAILED",
-                                    errorMessage = err,
-                                    requestedResolution = state.activePreset.resolutionLabel,
-                                    requestedFps = state.activePreset.targetFps,
-                                    requestedHdr = state.hdrProfile.shortBadge
+                                    errorMessage = err
                                 )
                             )
                         }
@@ -677,6 +703,102 @@ class CameraViewModel(
             )
         }
 
+        internal fun buildFailedTakeEntity(
+            projectId: Long,
+            mediaType: String,
+            mimeType: String,
+            requestedResolution: String,
+            requestedFps: Int,
+            requestedHdr: String,
+            iso: Int,
+            shutterDisplay: String,
+            lensLabel: String,
+            lutName: String,
+            errorMessage: String,
+            timestampMs: Long = System.currentTimeMillis()
+        ): MediaTakeEntity {
+            return MediaTakeEntity(
+                projectId = projectId,
+                mediaStoreUri = "",
+                fileName = "FAILED_$timestampMs",
+                mediaType = mediaType,
+                mimeType = mimeType,
+                resolution = "Unverified",
+                fps = 0,
+                hdrProfile = "Unverified",
+                iso = iso,
+                shutterDisplay = shutterDisplay,
+                lensLabel = lensLabel,
+                lutName = lutName,
+                audioSource = if (mediaType == "VIDEO") "Unverified" else "None",
+                status = "FAILED",
+                errorMessage = errorMessage,
+                requestedResolution = requestedResolution,
+                requestedFps = requestedFps,
+                requestedHdr = requestedHdr
+            )
+        }
+
+        internal suspend fun persistAndProbeTake(
+            baseEntity: MediaTakeEntity,
+            shouldProbe: Boolean,
+            record: suspend (MediaTakeEntity) -> Long,
+            onPersisted: () -> Unit,
+            probe: (suspend () -> MediaProbeResult)?,
+            updateProbe: suspend (MediaTakeEntity) -> Unit
+        ): Long {
+            val initialEntity = baseEntity.copy(
+                resolution = "Unverified",
+                fps = 0,
+                hdrProfile = "Unverified",
+                audioSource = if (baseEntity.mediaType == "VIDEO") "Unverified" else "None"
+            )
+            val takeId = record(initialEntity)
+            onPersisted()
+            if (shouldProbe && probe != null) {
+                val probeResult = runCatching { probe() }
+                    .getOrElse { err ->
+                        MediaProbeResult(
+                            measured = false,
+                            errorMessage = err.message ?: "Probe failed"
+                        )
+                    }
+                val persisted = initialEntity.copy(id = takeId)
+                updateProbe(applyProbeToTakeEntity(persisted, probeResult))
+            }
+            return takeId
+        }
+
+        internal fun applyProbeToTakeEntity(
+            base: MediaTakeEntity,
+            probe: MediaProbeResult
+        ): MediaTakeEntity {
+            if (!probe.measured) {
+                return base.copy(
+                    resolution = "Unverified",
+                    fps = 0,
+                    hdrProfile = "Unverified",
+                    audioSource = if (base.mediaType == "VIDEO") "Unverified" else "None",
+                    fileSizeBytes = probe.byteSize.coerceAtLeast(0L)
+                )
+            }
+            return base.copy(
+                resolution = "${probe.width}x${probe.height}",
+                fps = if (probe.frameRate > 0f) probe.frameRate.roundToInt() else 0,
+                hdrProfile = MediaProbe.hdrLabelFor(probe.colourTransfer),
+                audioSource = if (base.mediaType == "VIDEO") {
+                    MediaProbe.formatAudioSummary(
+                        probe.audioChannelCount,
+                        probe.audioSampleRate,
+                        probe.audioTrackPresent
+                    )
+                } else {
+                    "None"
+                },
+                fileSizeBytes = probe.byteSize.coerceAtLeast(0L)
+            )
+        }
+
         internal fun isPreconditionError(message: String): Boolean {
             return message.startsWith("Camera is still initializing.") ||
                 message.startsWith("Switch to VIDEO or SLOW-MO mode to record.")
@@ -688,7 +810,8 @@ class CameraViewModel(
         private val cameraEngine: CameraEngine,
         private val audioMonitorEngine: AudioMonitorEngine,
         private val horizonSensorEngine: HorizonSensorEngine,
-        private val lutColorEngine: LutColorEngine? = null
+        private val lutColorEngine: LutColorEngine? = null,
+        private val mediaProbe: MediaProbe? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -697,7 +820,8 @@ class CameraViewModel(
                 cameraEngine,
                 audioMonitorEngine,
                 horizonSensorEngine,
-                lutColorEngine
+                lutColorEngine,
+                mediaProbe
             ) as T
         }
     }

@@ -8,6 +8,7 @@ import com.example.engine.AudioMonitorEngine
 import com.example.engine.CameraEngine
 import com.example.engine.HorizonSensorEngine
 import com.example.engine.LutColorEngine
+import com.example.engine.MediaProbe
 import com.example.sync.DriveAuthManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,8 @@ class CineReelApplication : Application() {
         private set
     lateinit var driveAuthManager: DriveAuthManager
         private set
+
+    val mediaProbe by lazy { MediaProbe(this) }
 
     override fun onCreate() {
         super.onCreate()
