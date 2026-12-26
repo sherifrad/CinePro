@@ -44,6 +44,19 @@ class Phase2MediaProbeTest {
   }
 
   @Test
+  fun `resolveFrameRate prefers frame count over capture rate`() {
+    assertEquals(30f, MediaProbe.resolveFrameRate(300L, 10_000L, 24f), 0.01f)
+    assertEquals(29.97f, MediaProbe.resolveFrameRate(2997L, 100_000L, 25f), 0.01f)
+  }
+
+  @Test
+  fun `resolveFrameRate falls back to capture rate when frame count or duration is missing`() {
+    assertEquals(24f, MediaProbe.resolveFrameRate(0L, 10_000L, 24f), 0.01f)
+    assertEquals(24f, MediaProbe.resolveFrameRate(300L, 0L, 24f), 0.01f)
+    assertEquals(0f, MediaProbe.resolveFrameRate(0L, 0L, 0f), 0.01f)
+  }
+
+  @Test
   fun `probePhoto reads rotated jpeg dimensions and size`() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val file = File.createTempFile("phase2_probe_", ".jpg", context.cacheDir)
@@ -68,9 +81,27 @@ class Phase2MediaProbeTest {
 
       assertEquals(height to width, result.width to result.height)
       assertEquals(90, result.rotationDegrees)
+      assertEquals("image/jpeg", result.codecMime)
+      assertTrue(result.measured)
+      assertTrue(result.errorMessage.isNullOrBlank())
       assertTrue(result.byteSize > 0L)
     } finally {
       file.delete()
     }
+  }
+
+  @Test
+  fun `probeVideo reports failure for non-existent file uri`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val missing = File(context.cacheDir, "does_not_exist.mp4")
+    if (missing.exists()) missing.delete()
+
+    val result = MediaProbe(context).probeVideo(Uri.fromFile(missing))
+
+    assertEquals(false, result.measured)
+    assertTrue(!result.errorMessage.isNullOrBlank())
+    assertEquals(0, result.width)
+    assertEquals(0, result.height)
+    assertEquals(0L, result.byteSize)
   }
 }

@@ -26,6 +26,8 @@ data class MediaProbeResult(
   val audioChannelCount: Int = 0,
   val audioBitrateBitsPerSecond: Int = 0,
   val byteSize: Long = 0L,
+  val measured: Boolean = false,
+  val errorMessage: String? = null,
 )
 
 class MediaProbe(private val context: Context) {
@@ -36,14 +38,16 @@ class MediaProbe(private val context: Context) {
     var rawHeight = 0
     var rotationDegrees = 0
     var durationMs = 0L
-    var bitrate = 0
-    var codecMime = ""
-    var frameRate = 0f
+    var metadataBitrate = 0
+    var metadataCodecMime = ""
+    var captureFrameRate = 0f
+    var frameCount = 0L
     var colourTransfer = -1
     var colourStandard = -1
     var audioSampleRate = 0
     var audioChannelCount = 0
     var audioBitrate = 0
+    var errorMessage: String? = null
 
     try {
       retriever.setDataSource(context, uri)
@@ -56,26 +60,25 @@ class MediaProbe(private val context: Context) {
         ?.toIntOrNull() ?: 0
       durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
         ?.toLongOrNull() ?: 0L
-      bitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+      metadataBitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
         ?.toIntOrNull() ?: 0
-      codecMime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE) ?: ""
-      val captureFrameRate = retriever
+      metadataCodecMime = retriever
+        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE) ?: ""
+      captureFrameRate = retriever
         .extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
         ?.toFloatOrNull() ?: 0f
-      val frameCount = retriever
+      frameCount = retriever
         .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
         ?.toLongOrNull() ?: 0L
-      frameRate = when {
-        captureFrameRate > 0f -> captureFrameRate
-        frameCount > 0L && durationMs > 0L -> frameCount * 1000f / durationMs
-        else -> 0f
-      }
-    } catch (_: Throwable) {
-      // Leave defaults when metadata retrieval fails.
+    } catch (throwable: Throwable) {
+      errorMessage = throwable.message?.takeIf { it.isNotBlank() }
+        ?: "Unable to read video metadata"
     } finally {
       runCatching { retriever.release() }
     }
 
+    var trackCodecMime = ""
+    var trackBitrate = 0
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(context, uri, null)
@@ -84,13 +87,14 @@ class MediaProbe(private val context: Context) {
         val mime = runCatching { format.getString(MediaFormat.KEY_MIME) }.getOrNull() ?: ""
         when {
           mime.startsWith("video/") -> {
-            if (codecMime.isEmpty()) codecMime = mime
+            if (trackCodecMime.isBlank()) trackCodecMime = mime
             colourTransfer = runCatching { format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }
               .getOrDefault(-1)
             colourStandard = runCatching { format.getInteger(MediaFormat.KEY_COLOR_STANDARD) }
               .getOrDefault(-1)
-            if (bitrate == 0) {
-              bitrate = runCatching { format.getInteger(MediaFormat.KEY_BIT_RATE) }.getOrDefault(0)
+            if (trackBitrate <= 0) {
+              trackBitrate = runCatching { format.getInteger(MediaFormat.KEY_BIT_RATE) }
+                .getOrDefault(0)
             }
           }
           mime.startsWith("audio/") -> {
@@ -103,13 +107,25 @@ class MediaProbe(private val context: Context) {
           }
         }
       }
-    } catch (_: Throwable) {
-      // Leave extractor-derived fields at their defaults.
+    } catch (throwable: Throwable) {
+      if (errorMessage == null) {
+        errorMessage = throwable.message?.takeIf { it.isNotBlank() }
+          ?: "Unable to read video track metadata"
+      }
     } finally {
       runCatching { extractor.release() }
     }
 
+    val codecMime = trackCodecMime.ifBlank { metadataCodecMime }
+    val bitrate = if (trackBitrate > 0) trackBitrate else metadataBitrate
+    val frameRate = resolveFrameRate(frameCount, durationMs, captureFrameRate)
     val (displayWidth, displayHeight) = displayDimensions(rawWidth, rawHeight, rotationDegrees)
+    val measured = displayWidth > 0 && displayHeight > 0
+    val failureMessage = if (measured) {
+      null
+    } else {
+      errorMessage?.takeIf { it.isNotBlank() } ?: "Unable to read video dimensions"
+    }
 
     MediaProbeResult(
       width = displayWidth,
@@ -125,6 +141,8 @@ class MediaProbe(private val context: Context) {
       audioChannelCount = audioChannelCount,
       audioBitrateBitsPerSecond = audioBitrate,
       byteSize = readByteSize(uri),
+      measured = measured,
+      errorMessage = failureMessage,
     )
   }
 
@@ -132,6 +150,8 @@ class MediaProbe(private val context: Context) {
     var rawWidth = 0
     var rawHeight = 0
     var rotationDegrees = 0
+    var codecMime = ""
+    var errorMessage: String? = null
 
     runCatching {
       val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -140,6 +160,10 @@ class MediaProbe(private val context: Context) {
       }
       rawWidth = options.outWidth.coerceAtLeast(0)
       rawHeight = options.outHeight.coerceAtLeast(0)
+      codecMime = options.outMimeType.orEmpty()
+    }.onFailure { throwable ->
+      errorMessage = throwable.message?.takeIf { it.isNotBlank() }
+        ?: "Unable to read photo metadata"
     }
 
     runCatching {
@@ -152,13 +176,21 @@ class MediaProbe(private val context: Context) {
     }
 
     val (displayWidth, displayHeight) = displayDimensions(rawWidth, rawHeight, rotationDegrees)
+    val measured = displayWidth > 0 && displayHeight > 0
+    val failureMessage = if (measured) {
+      null
+    } else {
+      errorMessage?.takeIf { it.isNotBlank() } ?: "Unable to read photo dimensions"
+    }
 
     MediaProbeResult(
       width = displayWidth,
       height = displayHeight,
       rotationDegrees = rotationDegrees,
-      codecMime = "image/*",
+      codecMime = codecMime,
       byteSize = readByteSize(uri),
+      measured = measured,
+      errorMessage = failureMessage,
     )
   }
 
@@ -212,6 +244,16 @@ class MediaProbe(private val context: Context) {
 
     internal fun formatAudioSummary(channels: Int, sampleRateHz: Int): String =
       if (channels > 0 && sampleRateHz > 0) "${channels}ch ${sampleRateHz}Hz" else "Unknown"
+
+    internal fun resolveFrameRate(
+      frameCount: Long,
+      durationMs: Long,
+      captureFrameRate: Float,
+    ): Float = when {
+      frameCount > 0L && durationMs > 0L -> frameCount * 1000f / durationMs
+      captureFrameRate > 0f -> captureFrameRate
+      else -> 0f
+    }
 
     internal fun displayDimensions(
       rawWidth: Int,
