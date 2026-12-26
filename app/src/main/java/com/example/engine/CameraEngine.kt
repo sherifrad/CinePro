@@ -112,6 +112,7 @@ class CameraEngine(private val context: Context) {
     private var activeRecording: Recording? = null
     private var pendingRecordingStart: Runnable? = null
     private var boundAnalyzer: ImageAnalysis? = null
+    internal var analyzerUnboundForPendingTake: Boolean = false
 
     private val frameAnalyzer = FrameAnalyzer()
 
@@ -375,7 +376,7 @@ class CameraEngine(private val context: Context) {
                             val cameraId = Camera2CameraInfo.from(bound.cameraInfo).cameraId
                             Log.i(
                                 TAG,
-                                "Video bound: preset=${preset.id} requested=${preset.resolutionLabel}@${preset.targetFps}fps/${hdrProfile.shortBadge} " +
+                                "Video bind requested: preset=${preset.id} requested=${preset.resolutionLabel}@${preset.targetFps}fps/${hdrProfile.shortBadge} " +
                                     "cameraId=$cameraId actuallyAttachedAnalyzer=$actuallyAttachedAnalyzer " +
                                     "sdr=$sdrQualities hlg=$hlgQualities hdr10=$hdr10Qualities " +
                                     "sizes16x9=[$sizes16x9] fps=[$fps] " +
@@ -833,6 +834,7 @@ class CameraEngine(private val context: Context) {
             boundAnalyzer = null
             runCatching {
                 cameraProvider?.unbind(analyzer)
+                analyzerUnboundForPendingTake = true
             }.onFailure { err ->
                 Log.w(TAG, "Failed to unbind analyzer before recording: ${err.message}")
             }
@@ -843,59 +845,88 @@ class CameraEngine(private val context: Context) {
         val fileName = "REEL_${stamp}.mp4"
         val safeProject = InputSanitizer.sanitizeFolderName(projectName, "Reel_Project")
 
-        var pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CineReelPro/$safeProject")
+        var pending = try {
+            val prepared = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CineReelPro/$safeProject")
+                }
+                val outputOptions = MediaStoreOutputOptions.Builder(
+                    context.contentResolver,
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                ).setContentValues(values).build()
+                capture.output.prepareRecording(context, outputOptions)
+            } else {
+                // API 24-28: save to app-private external Movies dir (zero WRITE_EXTERNAL_STORAGE required)
+                val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+                val folder = File(baseDir, "CineReelPro/$safeProject").apply { mkdirs() }
+                val outputOptions = FileOutputOptions.Builder(File(folder, fileName)).build()
+                capture.output.prepareRecording(context, outputOptions)
             }
-            val outputOptions = MediaStoreOutputOptions.Builder(
-                context.contentResolver,
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            ).setContentValues(values).build()
-            capture.output.prepareRecording(context, outputOptions)
-        } else {
-            // API 24-28: save to app-private external Movies dir (zero WRITE_EXTERNAL_STORAGE required)
-            val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-            val folder = File(baseDir, "CineReelPro/$safeProject").apply { mkdirs() }
-            val outputOptions = FileOutputOptions.Builder(File(folder, fileName)).build()
-            capture.output.prepareRecording(context, outputOptions)
-        }
-
-        if (hasAudioPermission) {
-            pending = pending.withAudioEnabled()
+            if (hasAudioPermission) prepared.withAudioEnabled() else prepared
+        } catch (t: Throwable) {
+            Log.w(TAG, "prepareRecording failed: ${t.message}")
+            recoverUnboundAnalyzer("prepareRecording failed")
+            onError("Recording failed to start: ${t.localizedMessage ?: "error"}")
+            return
         }
 
         val startPending = Runnable {
             pendingRecordingStart = null
-            activeRecording = pending.start(mainExecutor) { event ->
-                when (event) {
-                    is VideoRecordEvent.Start -> {
-                        frameAnalyzer.setRecordingActive(true)
-                        _sessionState.update { it.copy(isRecording = true) }
-                        onStarted()
-                    }
-                    is VideoRecordEvent.Status -> {
-                        val stats = event.recordingStats
-                        onRecordingDuration?.invoke(stats.recordedDurationNanos / 1_000_000L)
-                        if (stats.audioStats.hasAudio()) {
-                            onRecordingAudioLevel?.invoke(stats.audioStats.audioAmplitude)
+            activeRecording = try {
+                pending.start(mainExecutor) { event ->
+                    when (event) {
+                        is VideoRecordEvent.Start -> {
+                            analyzerUnboundForPendingTake = false
+                            frameAnalyzer.setRecordingActive(true)
+                            _sessionState.update { it.copy(isRecording = true) }
+                            onStarted()
                         }
-                    }
-                    is VideoRecordEvent.Finalize -> {
-                        frameAnalyzer.setRecordingActive(false)
-                        activeRecording = null
-                        _sessionState.update { it.copy(isRecording = false) }
-                        val outputUri = event.outputResults.outputUri
-                        val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
-                        if (event.hasError()) {
-                            val causeMessage = event.cause?.localizedMessage?.takeIf { it.isNotBlank() }
-                            val message = if (causeMessage != null) {
-                                "Recording stopped with error (${event.error}): $causeMessage"
-                            } else {
-                                "Recording stopped with error (${event.error})."
+                        is VideoRecordEvent.Status -> {
+                            val stats = event.recordingStats
+                            onRecordingDuration?.invoke(stats.recordedDurationNanos / 1_000_000L)
+                            if (stats.audioStats.hasAudio()) {
+                                onRecordingAudioLevel?.invoke(stats.audioStats.audioAmplitude)
                             }
-                            if (outputUri != Uri.EMPTY && durationMs >= 500L) {
+                        }
+                        is VideoRecordEvent.Finalize -> {
+                            val wasRecording = _sessionState.value.isRecording
+                            frameAnalyzer.setRecordingActive(false)
+                            activeRecording = null
+                            if (!wasRecording && analyzerUnboundForPendingTake) {
+                                recoverUnboundAnalyzer("finalized before start")
+                            } else {
+                                _sessionState.update { it.copy(isRecording = false) }
+                            }
+                            val outputUri = event.outputResults.outputUri
+                            val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
+                            if (event.hasError()) {
+                                val causeMessage = event.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                                val message = if (causeMessage != null) {
+                                    "Recording stopped with error (${event.error}): $causeMessage"
+                                } else {
+                                    "Recording stopped with error (${event.error})."
+                                }
+                                if (outputUri != Uri.EMPTY && durationMs >= 500L) {
+                                    onFinalized(
+                                        CapturedMediaResult(
+                                            mediaUri = outputUri.toString(),
+                                            fileName = fileName,
+                                            mediaType = "VIDEO",
+                                            mimeType = "video/mp4",
+                                            durationMs = durationMs,
+                                            resolution = preset.resolutionLabel,
+                                            fps = preset.targetFps,
+                                            status = "FAILED",
+                                            errorCode = event.error.toString(),
+                                            errorMessage = message
+                                        )
+                                    )
+                                } else {
+                                    onError(message)
+                                }
+                            } else {
                                 onFinalized(
                                     CapturedMediaResult(
                                         mediaUri = outputUri.toString(),
@@ -904,39 +935,40 @@ class CameraEngine(private val context: Context) {
                                         mimeType = "video/mp4",
                                         durationMs = durationMs,
                                         resolution = preset.resolutionLabel,
-                                        fps = preset.targetFps,
-                                        status = "FAILED",
-                                        errorCode = event.error.toString(),
-                                        errorMessage = message
+                                        fps = preset.targetFps
                                     )
                                 )
-                            } else {
-                                onError(message)
                             }
-                        } else {
-                            onFinalized(
-                                CapturedMediaResult(
-                                    mediaUri = outputUri.toString(),
-                                    fileName = fileName,
-                                    mediaType = "VIDEO",
-                                    mimeType = "video/mp4",
-                                    durationMs = durationMs,
-                                    resolution = preset.resolutionLabel,
-                                    fps = preset.targetFps
-                                )
-                            )
                         }
                     }
                 }
+            } catch (t: Throwable) {
+                Log.w(TAG, "pending.start failed: ${t.message}")
+                recoverUnboundAnalyzer("pending.start failed")
+                onError("Recording failed to start: ${t.localizedMessage ?: "error"}")
+                null
             }
         }
         pendingRecordingStart = startPending
+        // Best-effort unconditional settle (not a CameraX readiness signal); CameraX exposes no callback for stream reconfiguration completion. If a device needs longer than 250ms, the take proceeds on the shared stream without failing.
         mainHandler.postDelayed(startPending, 250L)
     }
 
+    internal fun recoverUnboundAnalyzer(reason: String) {
+        if (!analyzerUnboundForPendingTake) return
+        analyzerUnboundForPendingTake = false
+        frameAnalyzer.setRecordingActive(false)
+        Log.i(TAG, "Recovering unbound analyzer: $reason")
+        _sessionState.update { it.copy(isRecording = false, analyzerRebindEpoch = it.analyzerRebindEpoch + 1) }
+    }
+
     fun stopVideoRecording() {
+        val cancelledPending = pendingRecordingStart != null
         pendingRecordingStart?.let { mainHandler.removeCallbacks(it) }
         pendingRecordingStart = null
+        if (cancelledPending) {
+            recoverUnboundAnalyzer("stopped during settle window")
+        }
         frameAnalyzer.setRecordingActive(false)
         activeRecording?.stop()
         activeRecording = null

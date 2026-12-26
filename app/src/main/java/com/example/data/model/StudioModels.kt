@@ -182,7 +182,8 @@ data class VideoCapabilitySnapshot(
 data class CameraSessionState(
     val isRecording: Boolean = false,
     val extensionMode: Int = 0,
-    val manualControlsDisabledReason: String? = null
+    val manualControlsDisabledReason: String? = null,
+    val analyzerRebindEpoch: Int = 0
 )
 
 data class ManualCameraSettings(

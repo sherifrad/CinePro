@@ -244,7 +244,8 @@ fun CameraScreen(
         uiState.manualSettings.focusPeakingEnabled,
         uiState.manualSettings.zebraEnabled,
         uiState.manualSettings.histogramEnabled,
-        uiState.isProHudExpanded
+        uiState.isProHudExpanded,
+        sessionState.analyzerRebindEpoch
     ) {
         if (uiState.isRecording) return@LaunchedEffect
         val targetImplMode = if (needsCompatiblePreview) {
