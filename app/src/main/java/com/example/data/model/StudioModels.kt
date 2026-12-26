@@ -26,7 +26,24 @@ enum class HdrProfile(
     SDR_REC709("Rec.709 Standard", "SDR", "Balanced 8-bit color for fast sharing", false),
     HLG_10BIT("HLG 10-Bit HDR", "HLG 10", "Broadcast-grade 10-bit Hybrid Log-Gamma", true),
     HDR10_CINEMA("HDR10 Cinema", "HDR10", "High dynamic range mastering profile", true),
-    CINE_LOG_FLAT("CineLog Flat", "LOG", "Low-contrast profile for heavy LUT grading", true)
+    CINE_LOG_FLAT(
+        "HLG Soft",
+        "HLG SOFT",
+        "Low-contrast 10-bit HLG baseline for LUT grading (not true camera Log)",
+        true
+    )
+}
+
+enum class VideoResolution(val label: String) {
+    SD("480p SD"),
+    HD("720p HD"),
+    FHD("1080p FHD"),
+    UHD("4K UHD")
+}
+
+enum class VideoAspect(val label: String, val ratio: Float) {
+    PORTRAIT_9_16("9:16", 9f / 16f),
+    LANDSCAPE_16_9("16:9", 16f / 9f)
 }
 
 enum class SafeZoneType(val label: String) {
@@ -40,25 +57,41 @@ data class ReelPreset(
     val id: String,
     val title: String,
     val badge: String,
-    val aspectLabel: String,
-    val aspectRatio: Float, // width / height in portrait orientation
+    val aspect: VideoAspect,
     val targetFps: Int,
-    val resolutionLabel: String,
+    val resolution: VideoResolution,
+    val bitrateBitsPerSecond: Int,
     val hdrProfile: HdrProfile,
     val safeZone: SafeZoneType,
     val shutterAngleRule: String
-)
+) {
+    val aspectLabel: String get() = aspect.label
+    val aspectRatio: Float get() = aspect.ratio // width / height in portrait orientation
+    val resolutionLabel: String get() = resolution.label
+}
 
 object ReelPresets {
     val all = listOf(
         ReelPreset(
+            id = "social_1080p30",
+            title = "Social Crisp 1080p30",
+            badge = "SOCIAL 30",
+            aspect = VideoAspect.PORTRAIT_9_16,
+            targetFps = 30,
+            resolution = VideoResolution.FHD,
+            bitrateBitsPerSecond = 10_000_000,
+            hdrProfile = HdrProfile.SDR_REC709,
+            safeZone = SafeZoneType.REELS_TIKTOK,
+            shutterAngleRule = "1/60s"
+        ),
+        ReelPreset(
             id = "reels_4k60_hdr",
             title = "Instagram Reels 4K HDR",
             badge = "REELS 4K60",
-            aspectLabel = "9:16",
-            aspectRatio = 9f / 16f,
+            aspect = VideoAspect.PORTRAIT_9_16,
             targetFps = 60,
-            resolutionLabel = "4K UHD",
+            resolution = VideoResolution.UHD,
+            bitrateBitsPerSecond = 32_000_000,
             hdrProfile = HdrProfile.HLG_10BIT,
             safeZone = SafeZoneType.REELS_TIKTOK,
             shutterAngleRule = "1/120s"
@@ -67,10 +100,10 @@ object ReelPresets {
             id = "tiktok_1080p60",
             title = "TikTok Crisp 1080p60",
             badge = "TIKTOK 60",
-            aspectLabel = "9:16",
-            aspectRatio = 9f / 16f,
+            aspect = VideoAspect.PORTRAIT_9_16,
             targetFps = 60,
-            resolutionLabel = "1080p FHD",
+            resolution = VideoResolution.FHD,
+            bitrateBitsPerSecond = 14_000_000,
             hdrProfile = HdrProfile.SDR_REC709,
             safeZone = SafeZoneType.REELS_TIKTOK,
             shutterAngleRule = "1/120s"
@@ -79,22 +112,22 @@ object ReelPresets {
             id = "shorts_4k30_cine",
             title = "YouTube Shorts Cinema",
             badge = "SHORTS 4K30",
-            aspectLabel = "9:16",
-            aspectRatio = 9f / 16f,
+            aspect = VideoAspect.PORTRAIT_9_16,
             targetFps = 30,
-            resolutionLabel = "4K UHD",
+            resolution = VideoResolution.UHD,
+            bitrateBitsPerSecond = 24_000_000,
             hdrProfile = HdrProfile.HDR10_CINEMA,
             safeZone = SafeZoneType.YOUTUBE_SHORTS,
             shutterAngleRule = "1/60s"
         ),
         ReelPreset(
             id = "cinema_log_24",
-            title = "Cinema 24fps Log",
+            title = "Cinema 24fps Flat HLG",
             badge = "CINE 24P",
-            aspectLabel = "16:9",
-            aspectRatio = 16f / 9f,
+            aspect = VideoAspect.LANDSCAPE_16_9,
             targetFps = 24,
-            resolutionLabel = "4K UHD",
+            resolution = VideoResolution.UHD,
+            bitrateBitsPerSecond = 24_000_000,
             hdrProfile = HdrProfile.CINE_LOG_FLAT,
             safeZone = SafeZoneType.CINEMA_239,
             shutterAngleRule = "1/48s"
