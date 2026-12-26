@@ -103,30 +103,7 @@ class CameraEngine(private val context: Context) {
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
 
-    @Volatile
-    private var peakingEnabledFlag = false
-    @Volatile
-    private var peakingSensitivityFlag = 0.55f
-    @Volatile
-    private var zebraEnabledFlag = false
-    @Volatile
-    private var histogramEnabledFlag = true
-    @Volatile
-    private var proHudExpandedFlag = false
-    @Volatile
-    private var recordingActiveFlag = false
-    @Volatile
-    private var thermalThrottledFlag = false
-    @Volatile
-    private var lastAnalysisTimestamp = 0L
-
-    // Reusable scratch buffers to avoid per-frame GC allocation churn on 4K60 shoots
-    private val lumaBinsScratch = IntArray(32)
-    private val rBinsScratch = IntArray(32)
-    private val gBinsScratch = IntArray(32)
-    private val bBinsScratch = IntArray(32)
-    private val edgeScratch = FloatArray(900)
-    private val zebraScratch = FloatArray(400)
+    private val frameAnalyzer = FrameAnalyzer()
 
     private val _thermalWarning = MutableStateFlow<String?>(null)
     val thermalWarning: StateFlow<String?> = _thermalWarning.asStateFlow()
@@ -137,7 +114,7 @@ class CameraEngine(private val context: Context) {
         PowerManager.OnThermalStatusChangedListener { status ->
             val severe = status >= PowerManager.THERMAL_STATUS_SEVERE
             val moderate = status >= PowerManager.THERMAL_STATUS_MODERATE
-            thermalThrottledFlag = moderate
+            frameAnalyzer.setThermalThrottled(moderate)
             _thermalWarning.value = when {
                 severe -> "THERMAL HIGH • Analysis Paused"
                 moderate -> "WARM • Eco Telemetry"
@@ -147,6 +124,9 @@ class CameraEngine(private val context: Context) {
     } else null
 
     private var onTelemetryUpdate: ((HistogramData, PeakingOverlayData) -> Unit)? = null
+    private val telemetryForwarder: (HistogramData, PeakingOverlayData) -> Unit = { hist, peaking ->
+        onTelemetryUpdate?.invoke(hist, peaking)
+    }
     private var onCapabilitiesReady: ((CameraHardwareCapabilities) -> Unit)? = null
     private var onRecordingAudioLevel: ((Double) -> Unit)? = null
     private var onRecordingDuration: ((Long) -> Unit)? = null
@@ -183,12 +163,8 @@ class CameraEngine(private val context: Context) {
         }
     }
 
-    fun updateAnalyzerFlags(settings: ManualCameraSettings, proHudExpanded: Boolean = proHudExpandedFlag) {
-        peakingEnabledFlag = settings.focusPeakingEnabled
-        peakingSensitivityFlag = settings.focusPeakingSensitivity
-        zebraEnabledFlag = settings.zebraEnabled
-        histogramEnabledFlag = settings.histogramEnabled
-        proHudExpandedFlag = proHudExpanded
+    fun updateAnalyzerFlags(settings: ManualCameraSettings, proHudExpanded: Boolean = frameAnalyzer.proHudExpanded) {
+        frameAnalyzer.updateFlags(settings, proHudExpanded)
     }
 
     fun applyFlashModeInPlace(flashOption: FlashOption) {
@@ -275,7 +251,7 @@ class CameraEngine(private val context: Context) {
                     .build()
                     .apply {
                         setAnalyzer(analysisExecutor) { proxy ->
-                            analyzeFrame(proxy)
+                            frameAnalyzer.analyze(proxy, telemetryForwarder)
                         }
                     }
 
@@ -821,7 +797,7 @@ class CameraEngine(private val context: Context) {
         activeRecording = pending.start(mainExecutor) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
-                    recordingActiveFlag = true
+                    frameAnalyzer.setRecordingActive(true)
                     onStarted()
                 }
                 is VideoRecordEvent.Status -> {
@@ -832,7 +808,7 @@ class CameraEngine(private val context: Context) {
                     }
                 }
                 is VideoRecordEvent.Finalize -> {
-                    recordingActiveFlag = false
+                    frameAnalyzer.setRecordingActive(false)
                     activeRecording = null
                     val outputUri = event.outputResults.outputUri
                     val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
@@ -880,149 +856,9 @@ class CameraEngine(private val context: Context) {
     }
 
     fun stopVideoRecording() {
-        recordingActiveFlag = false
+        frameAnalyzer.setRecordingActive(false)
         activeRecording?.stop()
         activeRecording = null
-    }
-
-    private fun analyzeFrame(image: ImageProxy) {
-        val wantHistogram = histogramEnabledFlag && proHudExpandedFlag && !recordingActiveFlag
-        val wantPeaking = peakingEnabledFlag
-        val wantZebra = zebraEnabledFlag
-        if (!wantHistogram && !wantPeaking && !wantZebra) {
-            image.close()
-            return
-        }
-
-        val minIntervalMs = when {
-            thermalThrottledFlag -> 240L
-            recordingActiveFlag -> 160L
-            else -> 95L
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastAnalysisTimestamp < minIntervalMs) {
-            image.close()
-            return
-        }
-        lastAnalysisTimestamp = now
-
-        try {
-            val yPlane = image.planes[0]
-            val uPlane = image.planes.getOrNull(1)
-            val vPlane = image.planes.getOrNull(2)
-            val yBuffer = yPlane.buffer
-            val yRowStride = yPlane.rowStride
-            val width = image.width
-            val height = image.height
-
-            val stepX = max(8, width / 60)
-            val stepY = max(8, height / 60)
-
-            lumaBinsScratch.fill(0)
-            rBinsScratch.fill(0)
-            gBinsScratch.fill(0)
-            bBinsScratch.fill(0)
-            var totalSamples = 0
-            var overexposedSamples = 0
-            var edgeCount = 0
-            var zebraCount = 0
-
-            val edgeThreshold = ((1.15f - peakingSensitivityFlag) * 95f).toInt().coerceIn(22, 95)
-            val uBuffer = uPlane?.buffer
-            val vBuffer = vPlane?.buffer
-            val uvRowStride = uPlane?.rowStride ?: 0
-            val uvPixelStride = uPlane?.pixelStride ?: 1
-            val isRotatedPortrait = image.imageInfo.rotationDegrees == 90 || image.imageInfo.rotationDegrees == 270
-
-            var y = stepY
-            while (y < height - stepY) {
-                var x = stepX
-                while (x < width - stepX) {
-                    val idx = y * yRowStride + x
-                    if (idx < yBuffer.limit()) {
-                        val luma = yBuffer.get(idx).toInt() and 0xFF
-                        totalSamples++
-                        if (luma >= 242) {
-                            overexposedSamples++
-                            if (wantZebra && zebraCount + 1 < zebraScratch.size) {
-                                zebraScratch[zebraCount++] = if (isRotatedPortrait) 1f - (y.toFloat() / height) else x.toFloat() / width
-                                zebraScratch[zebraCount++] = if (isRotatedPortrait) x.toFloat() / width else y.toFloat() / height
-                            }
-                        }
-
-                        if (wantHistogram) {
-                            lumaBinsScratch[min(31, luma / 8)]++
-                            if (uBuffer != null && vBuffer != null) {
-                                val uvIdx = (y / 2) * uvRowStride + (x / 2) * uvPixelStride
-                                if (uvIdx < uBuffer.limit() && uvIdx < vBuffer.limit()) {
-                                    val u = (uBuffer.get(uvIdx).toInt() and 0xFF) - 128
-                                    val v = (vBuffer.get(uvIdx).toInt() and 0xFF) - 128
-                                    val r = (luma + (1.402f * v)).toInt().coerceIn(0, 255)
-                                    val g = (luma - (0.344f * u) - (0.714f * v)).toInt().coerceIn(0, 255)
-                                    val b = (luma + (1.772f * u)).toInt().coerceIn(0, 255)
-                                    rBinsScratch[min(31, r / 8)]++
-                                    gBinsScratch[min(31, g / 8)]++
-                                    bBinsScratch[min(31, b / 8)]++
-                                }
-                            }
-                        }
-
-                        if (wantPeaking && edgeCount + 1 < edgeScratch.size) {
-                            val leftIdx = y * yRowStride + (x - stepX)
-                            val rightIdx = y * yRowStride + (x + stepX)
-                            val topIdx = (y - stepY) * yRowStride + x
-                            val botIdx = (y + stepY) * yRowStride + x
-                            if (leftIdx >= 0 && rightIdx < yBuffer.limit() && topIdx >= 0 && botIdx < yBuffer.limit()) {
-                                val gx = abs((yBuffer.get(rightIdx).toInt() and 0xFF) - (yBuffer.get(leftIdx).toInt() and 0xFF))
-                                val gy = abs((yBuffer.get(botIdx).toInt() and 0xFF) - (yBuffer.get(topIdx).toInt() and 0xFF))
-                                if (gx + gy > edgeThreshold) {
-                                    val normX = if (isRotatedPortrait) 1f - (y.toFloat() / height) else x.toFloat() / width
-                                    val normY = if (isRotatedPortrait) x.toFloat() / width else y.toFloat() / height
-                                    edgeScratch[edgeCount++] = normX.coerceIn(0f, 1f)
-                                    edgeScratch[edgeCount++] = normY.coerceIn(0f, 1f)
-                                }
-                            }
-                        }
-                    }
-                    x += stepX
-                }
-                y += stepY
-            }
-
-            // Normalize RGB channels together and Luma independently so bright luma spikes don't crush RGB curves
-            val maxLumaBin = max(1, lumaBinsScratch.maxOrNull() ?: 1)
-            val maxRgbBin = max(
-                1,
-                maxOf(
-                    rBinsScratch.maxOrNull() ?: 1,
-                    gBinsScratch.maxOrNull() ?: 1,
-                    bBinsScratch.maxOrNull() ?: 1
-                )
-            )
-            val histogram = if (wantHistogram) {
-                HistogramData(
-                    red = List(32) { (rBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
-                    green = List(32) { (gBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
-                    blue = List(32) { (bBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
-                    luma = List(32) { (lumaBinsScratch[it].toFloat() / maxLumaBin).coerceIn(0f, 1f) },
-                    overexposedPercent = if (totalSamples > 0) (overexposedSamples * 100f / totalSamples) else 0f
-                )
-            } else {
-                HistogramData()
-            }
-
-            val peakingData = PeakingOverlayData(
-                width = width,
-                height = height,
-                edgePoints = edgeScratch.copyOf(edgeCount),
-                zebraBlocks = zebraScratch.copyOf(zebraCount)
-            )
-            onTelemetryUpdate?.invoke(histogram, peakingData)
-        } catch (_: Exception) {
-            // Skip dropped frame safely
-        } finally {
-            image.close()
-        }
     }
 
     private fun kelvinToRggbGains(kelvin: Int): RggbChannelVector {
