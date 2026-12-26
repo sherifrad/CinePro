@@ -123,6 +123,9 @@ class CameraEngine(private val context: Context) {
     } else null
 
     private var onTelemetryUpdate: ((HistogramData, PeakingOverlayData) -> Unit)? = null
+    private val telemetryForwarder: (HistogramData, PeakingOverlayData) -> Unit = { hist, peaking ->
+        onTelemetryUpdate?.invoke(hist, peaking)
+    }
     private var onCapabilitiesReady: ((CameraHardwareCapabilities) -> Unit)? = null
     private var onRecordingAudioLevel: ((Double) -> Unit)? = null
     private var onRecordingDuration: ((Long) -> Unit)? = null
@@ -247,9 +250,7 @@ class CameraEngine(private val context: Context) {
                     .build()
                     .apply {
                         setAnalyzer(analysisExecutor) { proxy ->
-                            frameAnalyzer.analyze(proxy) { histogram, peakingData ->
-                                onTelemetryUpdate?.invoke(histogram, peakingData)
-                            }
+                            frameAnalyzer.analyze(proxy, telemetryForwarder)
                         }
                     }
 

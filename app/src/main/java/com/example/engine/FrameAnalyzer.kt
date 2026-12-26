@@ -96,7 +96,7 @@ class FrameAnalyzer {
             var edgeCount = 0
             var zebraCount = 0
 
-            val edgeThreshold = ((1.15f - peakingSensitivityFlag) * 95f).toInt().coerceIn(22, 95)
+            val edgeThreshold = edgeThresholdFor(peakingSensitivityFlag)
             val uBuffer = uPlane?.buffer
             val vBuffer = vPlane?.buffer
             val uvRowStride = uPlane?.rowStride ?: 0
@@ -170,10 +170,10 @@ class FrameAnalyzer {
             )
             val histogram = if (wantHistogram) {
                 HistogramData(
-                    red = List(32) { (rBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
-                    green = List(32) { (gBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
-                    blue = List(32) { (bBinsScratch[it].toFloat() / maxRgbBin).coerceIn(0f, 1f) },
-                    luma = List(32) { (lumaBinsScratch[it].toFloat() / maxLumaBin).coerceIn(0f, 1f) },
+                    red = normaliseBins(rBinsScratch, maxRgbBin),
+                    green = normaliseBins(gBinsScratch, maxRgbBin),
+                    blue = normaliseBins(bBinsScratch, maxRgbBin),
+                    luma = normaliseBins(lumaBinsScratch, maxLumaBin),
                     overexposedPercent = if (totalSamples > 0) (overexposedSamples * 100f / totalSamples) else 0f
                 )
             } else {
@@ -194,21 +194,25 @@ class FrameAnalyzer {
         }
     }
 
-    internal fun computeHistogramFromLumaSamples(samples: IntArray): HistogramData {
-        if (samples.isEmpty()) return HistogramData()
+    fun close() {
+        lastAnalysisTimestamp = 0L
+        recordingActiveFlag = false
+        thermalThrottledFlag = false
+        peakingEnabledFlag = false
+        zebraEnabledFlag = false
+        lumaBinsScratch.fill(0)
+        rBinsScratch.fill(0)
+        gBinsScratch.fill(0)
+        bBinsScratch.fill(0)
+        edgeScratch.fill(0f)
+        zebraScratch.fill(0f)
+    }
 
-        val lumaBins = IntArray(32)
-        var overexposedSamples = 0
-        for (luma in samples) {
-            lumaBins[min(31, luma / 8)]++
-            if (luma >= 242) {
-                overexposedSamples++
-            }
-        }
-        val maxLumaBin = max(1, lumaBins.maxOrNull() ?: 1)
-        return HistogramData(
-            luma = List(32) { (lumaBins[it].toFloat() / maxLumaBin).coerceIn(0f, 1f) },
-            overexposedPercent = (overexposedSamples * 100f / samples.size)
-        )
+    companion object {
+        internal fun normaliseBins(bins: IntArray, maxBin: Int): List<Float> =
+            List(bins.size) { (bins[it].toFloat() / max(1, maxBin)).coerceIn(0f, 1f) }
+
+        internal fun edgeThresholdFor(sensitivity: Float): Int =
+            ((1.15f - sensitivity) * 95f).toInt().coerceIn(22, 95)
     }
 }
