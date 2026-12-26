@@ -37,7 +37,7 @@ class Phase3ReelPresetContractTest {
         assertEquals(30, preset.targetFps)
         assertEquals(VideoResolution.FHD, preset.resolution)
         assertEquals("1080p FHD", preset.resolutionLabel)
-        assertEquals(10_000_000, preset.bitrateBitsPerSecond)
+        assertEquals(18_000_000, preset.bitrateBitsPerSecond)
         assertEquals(HdrProfile.SDR_REC709, preset.hdrProfile)
         assertEquals(SafeZoneType.REELS_TIKTOK, preset.safeZone)
         assertEquals("1/60s", preset.shutterAngleRule)

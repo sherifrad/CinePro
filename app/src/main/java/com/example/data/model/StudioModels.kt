@@ -79,7 +79,7 @@ object ReelPresets {
             aspect = VideoAspect.PORTRAIT_9_16,
             targetFps = 30,
             resolution = VideoResolution.FHD,
-            bitrateBitsPerSecond = 10_000_000,
+            bitrateBitsPerSecond = 18_000_000,
             hdrProfile = HdrProfile.SDR_REC709,
             safeZone = SafeZoneType.REELS_TIKTOK,
             shutterAngleRule = "1/60s"
