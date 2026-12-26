@@ -485,7 +485,13 @@ class CameraViewModel(
                                 shutterDisplay = shutterLabel,
                                 lensLabel = lensLabel,
                                 lutName = activeLutName,
-                                audioSource = audioMonitorEngine.selectedDeviceLabel()
+                                audioSource = audioMonitorEngine.selectedDeviceLabel(),
+                                status = result.status,
+                                errorCode = result.errorCode,
+                                errorMessage = result.errorMessage,
+                                requestedResolution = state.activePreset.resolutionLabel,
+                                requestedFps = state.activePreset.targetFps,
+                                requestedHdr = state.hdrProfile.shortBadge
                             )
                         )
                         postToast("Reel saved to $projectName & queued for Drive backup")
@@ -496,6 +502,30 @@ class CameraViewModel(
                     _recordingDurationMs.value = 0L
                     audioMonitorEngine.resumeAfterVideoRecording(viewModelScope, hasAudioPermission)
                     postToast(err)
+                    viewModelScope.launch {
+                        repository.recordCapturedTake(
+                            MediaTakeEntity(
+                                projectId = projectId,
+                                mediaStoreUri = "",
+                                fileName = "FAILED_${System.currentTimeMillis()}",
+                                mediaType = "VIDEO",
+                                mimeType = "video/mp4",
+                                resolution = state.activePreset.resolutionLabel,
+                                fps = state.activePreset.targetFps,
+                                hdrProfile = state.hdrProfile.shortBadge,
+                                iso = isoVal,
+                                shutterDisplay = shutterLabel,
+                                lensLabel = lensLabel,
+                                lutName = activeLutName,
+                                audioSource = audioMonitorEngine.selectedDeviceLabel(),
+                                status = "FAILED",
+                                errorMessage = err,
+                                requestedResolution = state.activePreset.resolutionLabel,
+                                requestedFps = state.activePreset.targetFps,
+                                requestedHdr = state.hdrProfile.shortBadge
+                            )
+                        )
+                    }
                 }
             )
         } else {
@@ -534,7 +564,13 @@ class CameraViewModel(
                                 shutterDisplay = shutterLabel,
                                 lensLabel = lensLabel,
                                 lutName = activeLutName,
-                                audioSource = "None"
+                                audioSource = "None",
+                                status = result.status,
+                                errorCode = result.errorCode,
+                                errorMessage = result.errorMessage,
+                                requestedResolution = state.activePreset.resolutionLabel,
+                                requestedFps = state.activePreset.targetFps,
+                                requestedHdr = state.hdrProfile.shortBadge
                             )
                         )
                         val label = when {
@@ -546,7 +582,33 @@ class CameraViewModel(
                         postToast("$label to $projectName")
                     }
                 },
-                onError = { err -> postToast(err) }
+                onError = { err ->
+                    postToast(err)
+                    viewModelScope.launch {
+                        repository.recordCapturedTake(
+                            MediaTakeEntity(
+                                projectId = projectId,
+                                mediaStoreUri = "",
+                                fileName = "FAILED_${System.currentTimeMillis()}",
+                                mediaType = "PHOTO",
+                                mimeType = "image/jpeg",
+                                resolution = state.activePreset.resolutionLabel,
+                                fps = state.activePreset.targetFps,
+                                hdrProfile = state.hdrProfile.shortBadge,
+                                iso = isoVal,
+                                shutterDisplay = shutterLabel,
+                                lensLabel = lensLabel,
+                                lutName = activeLutName,
+                                audioSource = "None",
+                                status = "FAILED",
+                                errorMessage = err,
+                                requestedResolution = state.activePreset.resolutionLabel,
+                                requestedFps = state.activePreset.targetFps,
+                                requestedHdr = state.hdrProfile.shortBadge
+                            )
+                        )
+                    }
+                }
             )
         }
     }

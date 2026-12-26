@@ -83,7 +83,10 @@ data class CapturedMediaResult(
     val mimeType: String,
     val durationMs: Long = 0L,
     val resolution: String,
-    val fps: Int = 0
+    val fps: Int = 0,
+    val status: String = "OK",
+    val errorCode: String? = null,
+    val errorMessage: String? = null
 )
 
 class CameraEngine(private val context: Context) {
@@ -939,8 +942,15 @@ class CameraEngine(private val context: Context) {
                     activeRecording = null
                     val outputUri = event.outputResults.outputUri
                     val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
-                    val hasSalvageableClip = outputUri != Uri.EMPTY && durationMs >= 500L
-                    if (!event.hasError() || hasSalvageableClip) {
+                    if (event.hasError()) {
+                        val causeMessage = event.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                        val message = if (causeMessage != null) {
+                            "Recording stopped with error (${event.error}): $causeMessage"
+                        } else {
+                            "Recording stopped with error (${event.error})."
+                        }
+                        onError(message)
+                    } else {
                         onFinalized(
                             CapturedMediaResult(
                                 mediaUri = outputUri.toString(),
@@ -952,8 +962,6 @@ class CameraEngine(private val context: Context) {
                                 fps = preset.targetFps
                             )
                         )
-                    } else {
-                        onError("Recording stopped with error (${event.error}).")
                     }
                 }
             }
