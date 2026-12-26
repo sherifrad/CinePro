@@ -708,6 +708,7 @@ private fun TakeInspectorSheet(
             ) {
                 Button(
                     onClick = onQueueBackup,
+                    enabled = take.status == "OK" && take.mediaStoreUri.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = OpticalCyan, contentColor = OpticalBlack),
                     modifier = Modifier
                         .weight(1f)

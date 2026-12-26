@@ -949,7 +949,24 @@ class CameraEngine(private val context: Context) {
                         } else {
                             "Recording stopped with error (${event.error})."
                         }
-                        onError(message)
+                        if (outputUri != Uri.EMPTY && durationMs >= 500L) {
+                            onFinalized(
+                                CapturedMediaResult(
+                                    mediaUri = outputUri.toString(),
+                                    fileName = fileName,
+                                    mediaType = "VIDEO",
+                                    mimeType = "video/mp4",
+                                    durationMs = durationMs,
+                                    resolution = preset.resolutionLabel,
+                                    fps = preset.targetFps,
+                                    status = "FAILED",
+                                    errorCode = event.error.toString(),
+                                    errorMessage = message
+                                )
+                            )
+                        } else {
+                            onError(message)
+                        }
                     } else {
                         onFinalized(
                             CapturedMediaResult(

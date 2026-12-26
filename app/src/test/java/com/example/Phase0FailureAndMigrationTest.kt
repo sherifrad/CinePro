@@ -5,9 +5,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.local.MediaTakeEntity
+import com.example.engine.CapturedMediaResult
 import com.example.data.local.StudioDatabase
+import com.example.viewmodel.CameraViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -134,53 +136,95 @@ class Phase0FailureAndMigrationTest {
     }
 
     @Test
-    fun `failed take preserves error and requested settings with defaults`() {
-        val failed = MediaTakeEntity(
-            projectId = 1L,
-            mediaStoreUri = "",
-            fileName = "FAILED_1767225600000",
+    fun `failed captured result maps error fields and salvaged media uri`() {
+        val result = CapturedMediaResult(
+            mediaUri = "content://media/video/42",
+            fileName = "REEL_20260101_120000.mp4",
             mediaType = "VIDEO",
             mimeType = "video/mp4",
+            durationMs = 850L,
             resolution = "4K UHD 60",
             fps = 60,
-            hdrProfile = "HLG",
             status = "FAILED",
-            errorMessage = "Recording stopped with error (ERROR_SOURCE_INACTIVE).",
+            errorCode = "1",
+            errorMessage = "Audio error"
+        )
+
+        val failed = CameraViewModel.mapCapturedResultToTakeEntity(
+            result = result,
+            projectId = 3L,
             requestedResolution = "4K UHD 60",
             requestedFps = 60,
-            requestedHdr = "HLG"
+            requestedHdr = "HLG",
+            iso = 400,
+            shutterDisplay = "1/120",
+            lensLabel = "1.0×",
+            lutName = "Rec.709 Natural",
+            audioSource = "Internal Mic"
         )
 
         assertEquals("FAILED", failed.status)
-        assertEquals("Recording stopped with error (ERROR_SOURCE_INACTIVE).", failed.errorMessage)
-        assertNull(failed.errorCode)
+        assertEquals("1", failed.errorCode)
+        assertEquals("Audio error", failed.errorMessage)
+        assertEquals("content://media/video/42", failed.mediaStoreUri)
+        assertEquals(3L, failed.projectId)
+        assertEquals("REEL_20260101_120000.mp4", failed.fileName)
+        assertEquals("VIDEO", failed.mediaType)
+        assertEquals("video/mp4", failed.mimeType)
+        assertEquals(850L, failed.durationMs)
+        assertEquals("4K UHD 60", failed.resolution)
+        assertEquals(60, failed.fps)
+        assertEquals("HLG", failed.hdrProfile)
+        assertEquals(400, failed.iso)
+        assertEquals("1/120", failed.shutterDisplay)
+        assertEquals("1.0×", failed.lensLabel)
+        assertEquals("Rec.709 Natural", failed.lutName)
+        assertEquals("Internal Mic", failed.audioSource)
         assertEquals("4K UHD 60", failed.requestedResolution)
         assertEquals(60, failed.requestedFps)
         assertEquals("HLG", failed.requestedHdr)
+    }
 
-        assertEquals(0L, failed.durationMs)
-        assertEquals(0L, failed.fileSizeBytes)
-        assertEquals(0, failed.iso)
-        assertEquals("AUTO", failed.shutterDisplay)
-        assertEquals("1.0×", failed.lensLabel)
-        assertEquals("Natural", failed.lutName)
-        assertEquals("Internal Mic", failed.audioSource)
-        assertEquals(false, failed.isFavorite)
-        assertTrue(failed.capturedAt > 0L)
-
-        val ok = MediaTakeEntity(
-            projectId = 1L,
-            mediaStoreUri = "content://media/photo/1",
-            fileName = "CINEREEL_20260101.jpg",
-            mediaType = "PHOTO",
-            mimeType = "image/jpeg",
-            resolution = "Hi-Res Photo"
+    @Test
+    fun `successful captured result maps to OK take entity`() {
+        val result = CapturedMediaResult(
+            mediaUri = "content://media/video/43",
+            fileName = "REEL_20260101_120500.mp4",
+            mediaType = "VIDEO",
+            mimeType = "video/mp4",
+            durationMs = 4200L,
+            resolution = "4K UHD 60",
+            fps = 60,
+            status = "OK"
         )
+
+        val ok = CameraViewModel.mapCapturedResultToTakeEntity(
+            result = result,
+            projectId = 3L,
+            requestedResolution = "4K UHD 60",
+            requestedFps = 60,
+            requestedHdr = "HLG",
+            iso = 0,
+            shutterDisplay = "AUTO",
+            lensLabel = "1.0×",
+            lutName = "Rec.709 Natural",
+            audioSource = "Internal Mic"
+        )
+
         assertEquals("OK", ok.status)
         assertNull(ok.errorCode)
         assertNull(ok.errorMessage)
-        assertEquals("", ok.requestedResolution)
-        assertEquals(0, ok.requestedFps)
-        assertEquals("", ok.requestedHdr)
+        assertEquals("content://media/video/43", ok.mediaStoreUri)
+        assertEquals("REEL_20260101_120500.mp4", ok.fileName)
+        assertEquals("4K UHD 60", ok.requestedResolution)
+        assertEquals(60, ok.requestedFps)
+        assertEquals("HLG", ok.requestedHdr)
+    }
+
+    @Test
+    fun `precondition errors are separated from failed captures`() {
+        assertTrue(CameraViewModel.isPreconditionError("Camera is still initializing."))
+        assertTrue(CameraViewModel.isPreconditionError("Switch to VIDEO or SLOW-MO mode to record."))
+        assertFalse(CameraViewModel.isPreconditionError("Recording stopped with error (4)."))
     }
 }
