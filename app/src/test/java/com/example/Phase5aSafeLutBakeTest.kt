@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.engine.LutColorEngine
@@ -82,6 +83,48 @@ class Phase5aSafeLutBakeTest {
 
         val cacheAfter = context.cacheDir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
         assertEquals(cacheBefore, cacheAfter)
+    }
+
+    @Test
+    fun `bakeLutIntoImageUriDetailed grades neutral gray and preserves EXIF orientation`() = runBlocking {
+        val context = context()
+        val outputFile = tempFolder.newFile("source_grade_exif.jpg")
+        val bitmap = Bitmap.createBitmap(16, 12, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(120, 120, 120))
+        outputFile.outputStream().use { out ->
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 100, out))
+        }
+        bitmap.recycle()
+
+        val sourceExif = ExifInterface(outputFile.absolutePath)
+        sourceExif.setAttribute(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_ROTATE_90.toString()
+        )
+        sourceExif.saveAttributes()
+
+        val engine = LutColorEngine(context)
+        val result = engine.bakeLutIntoImageUriDetailed(
+            Uri.fromFile(outputFile),
+            warmMatrixCsv,
+            1.0f
+        )
+
+        assertEquals(LutColorEngine.BakeResult.APPLIED, result)
+
+        val decoded = BitmapFactory.decodeFile(outputFile.absolutePath)
+        val centerPixel = decoded.getPixel(decoded.width / 2, decoded.height / 2)
+        assertTrue(
+            "Expected warm grade with red > blue, got rgb(${Color.red(centerPixel)}, ${Color.green(centerPixel)}, ${Color.blue(centerPixel)})",
+            Color.red(centerPixel) > Color.blue(centerPixel)
+        )
+        decoded.recycle()
+
+        val preservedOrientation = ExifInterface(outputFile.absolutePath).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_UNDEFINED
+        )
+        assertEquals(ExifInterface.ORIENTATION_ROTATE_90, preservedOrientation)
     }
 
     @Test

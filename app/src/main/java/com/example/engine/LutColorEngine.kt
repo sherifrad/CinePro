@@ -351,21 +351,12 @@ class LutColorEngine(private val context: Context) {
         }
 
     /**
-     * Bakes the active ColorMatrix LUT into the saved JPEG at the target URI while leaving
-     * any companion RAW .dng untouched. Returns true if the JPEG was successfully graded.
-     */
-    suspend fun bakeLutIntoImageUri(
-        imageUri: Uri,
-        colorMatrixCsv: String,
-        intensity: Float
-    ): Boolean = bakeLutIntoImageUriDetailed(imageUri, colorMatrixCsv, intensity) == BakeResult.APPLIED
-
-    /**
      * Safe LUT bake into a saved JPEG:
-     * - rejects files over 40 MP from bounds only, before allocating any bitmap
+     * - rejects files over 24 MP from bounds only, before allocating any bitmap
      * - decodes and grades only after the resolution guard passes
      * - compresses to a verified temp file in cacheDir before touching the destination
-     * - preserves EXIF orientation and key capture metadata from the source image
+     * - preserves EXIF orientation, GPS and key capture metadata from the source image
+     * - fails closed and leaves the original file untouched if EXIF preservation fails
      */
     suspend fun bakeLutIntoImageUriDetailed(
         imageUri: Uri,
@@ -419,7 +410,9 @@ class LutColorEngine(private val context: Context) {
                 return@withContext BakeResult.FAILED
             }
 
-            preserveExifMetadata(imageUri, tempFile)
+            if (!preserveExifMetadata(imageUri, tempFile)) {
+                return@withContext BakeResult.FAILED
+            }
 
             val wrote = runCatching {
                 resolver.openOutputStream(imageUri, "wt")?.use { out ->
@@ -439,11 +432,11 @@ class LutColorEngine(private val context: Context) {
         }
     }
 
-    private fun preserveExifMetadata(sourceUri: Uri, targetFile: File) {
-        runCatching {
+    private fun preserveExifMetadata(sourceUri: Uri, targetFile: File): Boolean {
+        return runCatching {
             val sourceExif = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
                 ExifInterface(stream)
-            } ?: return
+            } ?: return false
             val targetExif = ExifInterface(targetFile.absolutePath)
             for (tag in PRESERVED_EXIF_TAGS) {
                 val value = sourceExif.getAttribute(tag)
@@ -452,7 +445,8 @@ class LutColorEngine(private val context: Context) {
                 }
             }
             targetExif.saveAttributes()
-        }
+            true
+        }.getOrDefault(false)
     }
 
     fun deleteConfinedCubeFile(cubeFilePath: String?) {
@@ -579,7 +573,7 @@ class LutColorEngine(private val context: Context) {
         const val MIN_LUT_3D_SIZE = 2
         const val MAX_LUT_3D_SIZE = 65
         const val MAX_LUT_ENTRIES = 65 * 65 * 65
-        const val MAX_BAKE_PIXELS = 40_000_000L // 40 MP guard against 200 MP OOM
+        const val MAX_BAKE_PIXELS = 24_000_000L // 24 MP guard (~288 MB peak at 12 B/px)
 
         private val PRESERVED_EXIF_TAGS = listOf(
             ExifInterface.TAG_ORIENTATION,
@@ -596,7 +590,15 @@ class LutColorEngine(private val context: Context) {
             ExifInterface.TAG_FLASH,
             ExifInterface.TAG_WHITE_BALANCE,
             ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
-            ExifInterface.TAG_METERING_MODE
+            ExifInterface.TAG_METERING_MODE,
+            ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_GPS_LATITUDE_REF,
+            ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF,
+            ExifInterface.TAG_GPS_ALTITUDE,
+            ExifInterface.TAG_GPS_ALTITUDE_REF,
+            ExifInterface.TAG_GPS_TIMESTAMP,
+            ExifInterface.TAG_GPS_DATESTAMP
         )
 
         internal fun isWithinBakeLimit(
@@ -650,11 +652,3 @@ class LutColorEngine(private val context: Context) {
         }
     }
 }
-
-typealias BakeResult = LutColorEngine.BakeResult
-
-internal fun isWithinBakeLimit(
-    width: Int,
-    height: Int,
-    maxPixels: Long = LutColorEngine.MAX_BAKE_PIXELS
-): Boolean = LutColorEngine.isWithinBakeLimit(width, height, maxPixels)
