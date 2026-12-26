@@ -16,12 +16,13 @@ import androidx.camera.core.DynamicRange
 import com.example.data.model.CameraHardwareCapabilities
 import com.example.data.model.VideoCapabilitySnapshot
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 class CameraCapabilityReader {
-    private val videoCache = mutableMapOf<String, VideoCapabilitySnapshot>()
+    private val videoCache = ConcurrentHashMap<String, VideoCapabilitySnapshot>()
 
     @OptIn(ExperimentalCamera2Interop::class)
     fun read(
@@ -173,9 +174,10 @@ class CameraCapabilityReader {
             hardwareTenBit: Boolean
         ): VideoCapabilitySnapshot {
             val supportsTenBit = hardwareTenBit && (supportsHlg || supportsHdr10)
+            val sortedFpsRanges = fpsRanges.sortedWith(compareBy<Range<Int>>({ it.lower }, { it.upper }))
             return VideoCapabilitySnapshot(
                 videoSizes = videoSizes,
-                fpsRanges = fpsRanges,
+                fpsRanges = sortedFpsRanges,
                 supportsHlg10Bit = supportsHlg,
                 supportsHdr10Bit = supportsHdr10,
                 supportsTenBit = supportsTenBit
