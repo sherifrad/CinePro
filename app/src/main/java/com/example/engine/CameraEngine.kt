@@ -300,27 +300,39 @@ class CameraEngine(private val context: Context) {
                     val videoBuilder = VideoCapture.Builder(recorder)
                         .setDynamicRange(targetDynamicRange)
 
-                    selectBestFpsRange(
+                    val targetFpsRange = selectBestFpsRange(
                         videoSnapshot.fpsRanges,
                         preset.targetFps,
                         mode == CaptureMode.SLOW_MO
-                    )?.let { fpsRange ->
+                    )
+                    targetFpsRange?.let { fpsRange ->
                         videoBuilder.setTargetFrameRate(fpsRange)
                     }
 
                     videoCapture = videoBuilder.build()
                     imageCapture = null
 
+                    // Avoid CameraX StreamSharing downgrading 1080p/4K to 720p when live peaking/zebra overlays are off.
+                    val attachVideoAnalyzer = shouldAttachVideoAnalyzer(manualSettings)
                     camera = try {
-                        provider.bindToLifecycle(
-                            lifecycleOwner,
-                            selector,
-                            preview,
-                            videoCapture,
-                            analyzer
-                        )
+                        if (attachVideoAnalyzer) {
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                videoCapture,
+                                analyzer
+                            )
+                        } else {
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                selector,
+                                preview,
+                                videoCapture
+                            )
+                        }
                     } catch (videoErr: Exception) {
-                        Log.w(TAG, "VideoCapture+Analyzer bind fallback to Preview+VideoCapture: ${videoErr.message}")
+                        Log.w(TAG, "VideoCapture bind failed (analyzer=$attachVideoAnalyzer); fallback to Preview+VideoCapture: ${videoErr.message}")
                         provider.unbindAll()
                         try {
                             provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
@@ -331,6 +343,11 @@ class CameraEngine(private val context: Context) {
                             provider.bindToLifecycle(lifecycleOwner, selector, preview, analyzer)
                         }
                     }
+                    Log.i(
+                        TAG,
+                        "Video bound: preset=${preset.id} requested=${preset.resolutionLabel}@${preset.targetFps}fps/${hdrProfile.shortBadge} " +
+                            "targetDr=$targetDynamicRange targetFps=$targetFpsRange bitrate=${preset.bitrateBitsPerSecond} analyzer=$attachVideoAnalyzer"
+                    )
                 } else {
                     val captureBuilder = ImageCapture.Builder()
                         .setCaptureMode(
@@ -951,6 +968,9 @@ class CameraEngine(private val context: Context) {
             } else {
                 "Manual dials disabled during ${extensionLabelFor(extensionMode)} extension mode"
             }
+
+        internal fun shouldAttachVideoAnalyzer(settings: ManualCameraSettings): Boolean =
+            settings.focusPeakingEnabled || settings.zebraEnabled
 
         internal fun shouldMaximizePhotoQuality(mode: CaptureMode, highResEnabled: Boolean): Boolean =
             mode == CaptureMode.NIGHT || mode == CaptureMode.PORTRAIT || (mode == CaptureMode.PHOTO && highResEnabled)
