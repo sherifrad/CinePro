@@ -36,6 +36,7 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
@@ -277,6 +278,18 @@ class CameraEngine(private val context: Context) {
                 onCapabilitiesReady?.invoke(preBindCaps)
 
                 val previewBuilder = Preview.Builder()
+                if (mode.isVideo) {
+                    previewBuilder.setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(
+                                AspectRatioStrategy(
+                                    aspectRatioFor(preset.aspect),
+                                    AspectRatioStrategy.FALLBACK_RULE_AUTO
+                                )
+                            )
+                            .build()
+                    )
+                }
                 applyCamera2SessionHints(previewBuilder, selectedCameraInfo, preset, mode)
                 val preview = previewBuilder.build().apply {
                     surfaceProvider = previewView.surfaceProvider
