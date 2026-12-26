@@ -35,13 +35,8 @@ class Phase4SessionStateTest {
     fun `CameraSessionState exposes safe defaults`() {
         val state = CameraSessionState()
 
-        assertFalse(state.isBound)
         assertFalse(state.isRecording)
         assertEquals(0, state.extensionMode)
-        assertEquals("NONE", state.extensionLabel)
-        assertEquals("SDR", state.dynamicRangeLabel)
-        assertEquals("", state.fpsRangeLabel)
-        assertFalse(state.analyzerAttached)
         assertNull(state.manualControlsDisabledReason)
     }
 
@@ -109,9 +104,17 @@ class Phase4SessionStateTest {
     }
 
     @Test
-    fun `unbind on fresh engine leaves sessionState at defaults`() {
+    fun `unbind resets non-default sessionState to defaults`() {
         val engine = CameraEngine(RuntimeEnvironment.getApplication())
         try {
+            val active = CameraSessionState(
+                isRecording = true,
+                extensionMode = ExtensionMode.NIGHT,
+                manualControlsDisabledReason = CameraEngine.manualControlsDisabledReasonFor(ExtensionMode.NIGHT)
+            )
+            engine.applySessionState(active)
+            assertEquals(active, engine.sessionState.value)
+
             engine.unbind()
             assertEquals(CameraSessionState(), engine.sessionState.value)
         } finally {
@@ -164,10 +167,16 @@ class Phase4SessionStateTest {
             assertTrue(hist.red.any { it > 0f })
             assertTrue(hist.overexposedPercent > 0f)
             val peak = peaking ?: error("Expected peaking telemetry")
+            assertEquals(32, hist.luma.size)
+            assertEquals(11, hist.luma.indexOfFirst { it == 1f })
+            assertEquals(0.5f, hist.luma[0], 0.001f)
+            assertEquals(1.0f, hist.luma[16], 0.001f)
+            assertEquals(0.5f, hist.luma[31], 0.001f)
+            assertEquals(2.7777777f, hist.overexposedPercent, 0.001f)
             assertEquals(60, peak.width)
             assertEquals(60, peak.height)
-            assertTrue("Expected edge points on synthetic gradient", peak.edgePoints.isNotEmpty())
-            assertTrue("Expected zebra blocks on bright patch", peak.zebraBlocks.isNotEmpty())
+            assertEquals(72, peak.edgePoints.size)
+            assertEquals(2, peak.zebraBlocks.size)
         } finally {
             analyzer.close()
         }

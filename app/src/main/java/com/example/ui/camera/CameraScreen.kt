@@ -9,7 +9,6 @@ import android.os.Build
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.extensions.ExtensionMode
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -85,7 +84,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -538,39 +536,6 @@ fun CameraScreen(
                     )
 
                     ThermalWarningPillHost(thermalFlow = viewModel.thermalWarning)
-
-                    if (sessionState.isBound) {
-                        val extensionBadge = if (sessionState.extensionMode != ExtensionMode.NONE) {
-                            sessionState.extensionLabel
-                        } else {
-                            null
-                        }
-                        val sessionSummary = listOfNotNull(
-                            sessionState.dynamicRangeLabel,
-                            sessionState.fpsRangeLabel.takeIf { it.isNotBlank() },
-                            extensionBadge
-                        ).joinToString(" • ")
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = OpticalBlack.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, HairlineOptical),
-                            modifier = Modifier
-                                .testTag("session_state_pill")
-                                .semantics {
-                                    contentDescription =
-                                        "Session bound=${sessionState.isBound} analyzer=${sessionState.analyzerAttached} ext=${sessionState.extensionLabel}"
-                                }
-                        ) {
-                            Text(
-                                text = sessionSummary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ChalkWhite,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
                 }
 
                 if (uiState.isRecording) {
